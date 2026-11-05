@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Genius ERP Cockpit
+GenericName=Pharmacy Analytics
+Comment=Interactive Executive Cockpit for Genius Pharmacy ERP
+Exec=/home/peter/repos/db_manag_msql/launch_cockpit.sh
+Icon=utilities-system-monitor
+Terminal=false
+Categories=Office;Finance;MedicalSoftware;
+StartupNotify=true
