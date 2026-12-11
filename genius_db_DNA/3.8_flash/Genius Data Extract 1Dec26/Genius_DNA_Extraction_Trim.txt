@@ -1,0 +1,2516 @@
+Directory Structure:
+---
+└── 📁 Genius_DNA_Extraction
+    ├── 📄 100- Genius Architectural & Domain Blueprint.txt
+    ├── 📄 201- tables_overview.csv
+    ├── 📄 202- columns_schema.csv
+    ├── 📄 203- primary_keys.csv
+    ├── 📄 302- all_views_definitions.sql
+    └── 📄 502- all_triggers_definitions.sql
+
+File Contents:
+---
+
+File: Genius_DNA_Extraction/100- Genius Architectural & Domain Blueprint.txt
+---
+# System Instructions: Genius ("e-Plus") Pharmacy ERP Complete Architectural & Domain Blueprint (V2 — Empirically Audited)
+
+
+You are an elite Principal Database Architect, MS SQL Server Specialist, Data Engineer, and Python/Streamlit Analytics Engineer. Below is the **empirically verified, mathematically audited** architectural specification, operational business logic, accounting conventions, data anomaly guards, and schema reference for the **e-Plus (Genius)** Pharmacy Management System ERP database (`Genius`).
+
+
+Every rule in this blueprint has been verified directly against the SQL Server schema, views, triggers, stored procedures, diagnostic queries, and native e-Plus software reports.
+
+
+---
+
+
+## 0.1 Python Database Connection & Mandatory Read Safety
+When connecting to the live `Genius` SQL Server database from Python, **always** use `SQLAlchemy` with `ODBC Driver 18 for SQL Server`, and **always** apply `WITH (NOLOCK)` on every analytical `SELECT` query to prevent lock escalation on active POS cashier tables:
+
+
+```python
+import os
+import urllib.parse
+from sqlalchemy import create_engine
+
+
+SERVER = os.getenv("GENIUS_DB_SERVER", "localhost,1433")
+DATABASE = os.getenv("GENIUS_DB_NAME", "Genius")
+USERNAME = os.getenv("GENIUS_DB_USER", "sa")
+PASSWORD = os.getenv("GENIUS_DB_PASSWORD", "Emma@2015")
+
+
+params = urllib.parse.quote_plus(
+    f"DRIVER={{ODBC Driver 18 for SQL Server}};"
+    f"SERVER={SERVER};"
+    f"DATABASE={DATABASE};"
+    f"UID={USERNAME};"
+    f"PWD={PASSWORD};"
+    f"TrustServerCertificate=yes;"
+)
+engine = create_engine(f"mssql+pyodbc:///?odbc_connect={params}", pool_pre_ping=True)
+
+
+Critical Type-Coercion Rule for User / Employee Keys
+
+
+  - In almost all transactional tables (sales_trans_d, pur_trans_d,
+    F_Transaction_Header, Item_Class_Store, Shift_Changes, log_users, etc.),
+    sec_insert_uid and sec_update_uid are varchar or char (sometimes containing
+    spaces, NULL, or 'System'), whereas Employee.e_id and Users.usr_e_id are
+    decimal(18,0).
+  - Rule: Always join staff IDs using TRY_CAST(col AS DECIMAL(18,0)) — never raw
+    equality (=).
+
+
+0.2 Medicine Trade Name Binary Decryption Routine
+
+
+Plain-text columns Item_Catalog.itm_name_ar and Item_Catalog.itm_name_en are
+intentionally set to NULL to prevent database piracy. Actual trade names are
+stored as obfuscated varbinary buffers in itm_name_ar_encrypt and
+itm_name_en_encrypt.
+
+
+Verified Decryption Algorithm:
+
+
+Split the raw binary buffer exactly in half (N // 2), reverse each half
+independently, concatenate them back together, and decode using windows-1256:
+
+
+import pandas as pd
+
+
+def decode_legacy_bidi_bytes(raw_bytes) -> str:
+    if pd.isna(raw_bytes) or not raw_bytes:
+        return ""
+    try:
+        raw_b = bytes(raw_bytes)
+        n = len(raw_b)
+        half = n // 2
+        corrected_bytes = raw_b[:half][::-1] + raw_b[half:][::-1]
+        return corrected_bytes.decode("windows-1256", errors="replace").strip()
+    except Exception:
+        return "Decoding Error"
+
+
+  - Always build an in-memory dictionary keyed by strict int
+    (int(float(itm_id))), and map via pd.to_numeric(df[id_col],
+    errors="coerce").fillna(-1).astype("int64").
+
+
+1. Database Topology, Timeline & Legacy Exclusions
+
+
+1.1 High-Level Schema Profile
+
+
+  - Tables: 228 total (113 populated, 115 empty).
+  - Foreign Keys: 0 engine-level FKs (all integrity is application-managed).
+  - Views: 10 (v_ItemsTrans, v_ItemsTransClass, v_CustTrans, v_CustTransClass,
+    v_VenTrans, v_VenTrans_BillDate, v_CustomerOpen, v_vendorOpen,
+    v_sales_trans_d, Customer_EInvoice).
+  - Stored Procedures: 2 (SaveMonthClose, Proc_InsertCustomerEInvoices).
+  - Triggers: 7 (close_stock, watch_stock, UPDATEDATE, watch_cust_credit_chnge,
+    VUPDATEDATE, watch_vendor_credit_chnge, delete_duplicate_records).
+
+
+1.2 The December 2023 System Reset Boundary
+
+
+The database originated from an older template and was wiped/re-initialized in
+late December 2023:
+
+
+  - Stock_Open #1: 2023-12-24 | pur_trans_h #1: 2023-12-24 | sales_trans_h #1:
+    2023-12-26 | Shift_Changes #1: 2023-12-26.
+  - Note: Shift_Changes #1 has sc_shift_start_time = '2007-08-05 11:52:19'
+    inherited from F_Cash_Store creation date (sec_insert_date = 2007-08-05) and
+    closed 2023-12-26.
+
+
+1.3 Store Topography (Strict Ownership Separation)
+
+
+| `sto_id` | `sto_name_ar`      | Operational Meaning                | Accounting Treatment                                                                      |
+| :------- | :----------------- | :--------------------------------- | :---------------------------------------------------------------------------------------- |
+| **`47`** | `صيدلية نبيل كمال` | Main Owned Retail Dispensary       | Pharmacy-owned inventory; paid via cash/cheques; returned only for expiry/defects.        |
+| **`48`** | `تحت التصريف`      | Consignment / Sale-or-Return Store | **NOT owned by pharmacy** until sold; paid only after sale, otherwise returned to vendor. |
+
+
+  - Rule: Never lump Store 47 and Store 48 together into a single unqualified
+    "Pharmacy Inventory Value" metric. Always separate Owned Stock (47) vs.
+    Consignment Stock (48).
+
+
+1.4 Verified Legacy, Empty & Abandoned Tables (DO NOT USE IN CORE ANALYTICS)
+
+
+  - Legacy Pre-Reset Carryover Tables:
+      - mon_sal (127 rows from 2014–2015 — joining sal_e_id onto current
+        Employee.e_id corrupts payroll! Real salaries are handled outside
+        Genius).
+      - Store_Trans_Repeated_del (172 rows, 2016–2023, old stores 1, 46–80).
+      - item_class_store_repair, item_class_store_repair_tot (40 rows, old
+        store 1).
+      - item_changes_231114_1706 (3,725 rows, pre-reset backup).
+      - _cat_disc (138,236 rows, 69,118 distinct items duplicated 2x — unlinked
+        legacy discount table).
+  - Abandoned Operational Feature:
+      - Shortage (4,149 rows): Pharmacy stopped maintaining it due to
+        stale/inaccurate entries (3,883 unfulfilled). Replace with
+        sales-velocity vs. live stock calculations instead of querying Shortage.
+  - Empty / Unused Subsystems (0 Operational Use):
+      - ETA E-Invoicing (TaxesSetting NULL, CustomerEInvoices 0,
+        Einvoice_Jobs 0, Receipt_Error 0, track_trace_log 0).
+      - Insurance Contracts, Loyalty Coupons & Delivery Zones
+        (Customer_Contracts, Clinics, Coupons, sales_cobons,
+        Delivery_cost_region, sales_deliv_info, sales_deliv_close — all 0 rows).
+      - Purchase Orders & Promotions (purchase_order_header*,
+        purchase_order_items*, Promotion, Vendor_Contracts* — all 0 rows).
+      - Replication (r_* 19 tables, Replication_Trans, rep_monitor, repl_errors,
+        repl_srvc_log — all 0 rows; has_replication = 0).
+      - Dormant F_Cash_Store rows where fcs_active = 0
+        (fcs_id 2, 4, 7, 11, 12, 13, 14, 15, 16, 18).
+
+
+2. Product Catalog, Barcode Cardinality & Multi-Unit Mathematics
+
+
+2.1 Item_Objects Barcode Join Guard (1-to-Many Trap)
+
+
+  - Item_Objects (30,780 rows) allows multiple barcodes per itm_id.
+  - Rule: Never join directly to Item_Objects without deduplicating first
+    (SELECT io_itm_id, MIN(io_itm_int) AS Primary_Barcode FROM Item_Objects WITH
+    (NOLOCK) GROUP BY io_itm_id), or transactional rows and revenue will be
+    multiplied!
+
+
+2.2 Clinical Classification Reliability
+
+
+  - Item_Catalog.itm_scientific_group_id (Scientific_Groups) is well-populated
+    (33,407 / 43,558 items), as is Company.
+  - Item_Usage_Causes (48,457 mappings) has 48,190 rows (99.4%) defaulted to
+    uc_id = 3 (أخرى), making it unreliable as a primary clinical grouping.
+
+
+2.3 THE GOLDEN UNIT-SCALING RULES (CRITICAL — Fixes Multi-Million Inventory Drift)
+
+
+Each item in Item_Catalog defines 3 unit tiers (itm_unit1 Box, itm_unit2
+Strip/Mid, itm_unit3 Smallest Unit) with conversion factors itm_unit1_unit2 and
+itm_unit1_unit3 (verified: 0 active items have zero unit factors, though
+ISNULL(NULLIF(..., 0), 1) must always be applied defensively).
+
+
+Exact unit storage differs by table:
+
+
+1.  Item_Class_Store & ICS_Month_Close (Live Stock & Monthly Snapshots):
+
+
+      - itm_qty is ALWAYS stored in Unit 3 (Smallest Units)!
+      - pharm_price, sell_price, itm_def_pharm_price, and itm_def_sell_price are
+        ALWAYS stored per Unit 1 (Largest Box / الوحدة الكبرى)!
+      - Correct Formulas:
+        \text{Boxes On Hand} = \frac{\text{itm\_qty}}{\text{ISNULL(NULLIF(ic.itm\_unit1\_unit3, 0), 1)}}
+        \text{True Batch Cost Value} = \left(\frac{\text{ics.itm\_qty}}{\text{ISNULL(NULLIF(ic.itm\_unit1\_unit3, 0), 1)}}\right) \times \text{ics.pharm\_price}
+        \text{True Retail Value} = \left(\frac{\text{ics.itm\_qty}}{\text{ISNULL(NULLIF(ic.itm\_unit1\_unit3, 0), 1)}}\right) \times \text{ic.itm\_def\_sell\_price}
+      - (Multiplying itm_qty * pharm_price directly without dividing by
+        itm_unit1_unit3 inflates inventory by ~3x!)
+      - Data Quality Watchdog Note: Some non-drug accessory items (e.g.,
+        itm_id=84039 بلاستر اصابع pl, 84179 بستليه زورو Z, 38768 FINGERTIP
+        GLOVES FI) have per-piece costs entered in pharm_price alongside
+        unit1_unit3 = 100 or 1000. Surface high unit1_unit3 vs low pharm_price
+        items in a Catalog Health Watchdog rather than silently altering unit
+        math.
+
+
+2.  Item_Class vs. Item_Class_Store:
+
+
+      - Item_Class.itm_qty records the initial intake quantity of the batch (not
+        live remaining stock), while Item_Class.Pur_bill_id, ven_id, and
+        active_flg ('B' Opening Stock vs. 'A' Purchase) track batch origin.
+      - ICS_Month_Close (146,367 rows, 2024-01 through 2026-11) is
+        auto-maintained by trigger close_stock (and SP SaveMonthClose) at month
+        transitions — divide its itm_qty by itm_unit1_unit3 identically!
+
+
+3.  sales_trans_d (Sales Lines):
+
+
+      - qnty is recorded in itm_unit (1 = Box, 2 = Strip, 3 = Smallest Unit).
+      - itm_sell and itm_cost are already scaled to itm_unit. Do NOT divide qnty
+        * itm_sell or qnty * itm_cost by unit factors!
+      - Unit conversion applies ONLY when computing normalized physical packs
+        sold:
+        \text{Standard Packs} = \text{qty} \times \begin{cases} 1.0 / \text{NULLIF}(\text{itm\_unit1\_unit3}, 0) & \text{if } \text{itm\_unit} = 3 \\ 1.0 / \text{NULLIF}(\text{itm\_unit1\_unit2}, 0) & \text{if } \text{itm\_unit} = 2 \\ 1.0 & \text{otherwise} \end{cases}
+
+
+4.  Store_Trans (Inter-Store Transfers, primarily 48 -> 47):
+
+
+      - st_itm_quantity is stored in Smallest Units (Unit 3) (per v_ItemsTrans),
+        whereas st_itm_cost / st_itm_pharm_price / st_itm_sell reflect
+        st_itm_unit. Use Store_Trans_h.stnh_tot_cost_value / stnh_tot_sell_value
+        for header totals, or scale carefully using st_itm_unit.
+
+
+5.  Item_Quantity_Changes & Item_Changes:
+
+
+      - Item_Quantity_Changes: iqc_dc_id = 5 (فرق كسور) represents fractional
+        rounding dust (±0.01 box drift from 3-strip sales: 541 / 545 rows).
+        Separate rounding dust from true adjustments/destructions
+        (iqc_dc_id 1, 2, 3, 4, 7, 8, or 0).
+      - Item_Changes: Filter ISNULL(ich_qty, 0) > 0 and (ich_sell_price <>
+        ich_sell_price_old) for actual revaluation gains (ich_type = 1 are unit
+        metadata changes with 0 price change).
+
+
+6.  watch_qty_chng (~398k rows):
+
+
+      - Populated by trigger watch_stock on every Item_Class_Store quantity or
+        expiry change. Stores forensic audit log (old_qty, new_qty, oper,
+        prog_nm, pc_nm, insert_dt).
+
+
+3. Sales, Extra Expenses, Returns, Exchanges & Anomaly Rules
+
+
+3.1 Invoice Status & Type Codes
+
+
+  - sales_trans_h.sth_flag: Completed invoices = 'C'.
+  - sales_trans_h.bill_typ: 1 = Cash (كاش), 2 = Credit (آجل), 3 = Delivery
+    (توصيل منزلى) (note: Visa sales in sales_trans_payment can still carry
+    bill_typ = 1 or 4 in POS—always verify Visa amounts via sales_trans_payment
+    / sales_visa_info!).
+  - Payment Method Codes (sales_trans_payment.stp_pt_id &
+    sales_return_payment.srp_pt_id):
+      - 1 = Cash (نقدي)
+      - 2 = Credit / Post-Pay (آجل)
+      - 3 = Visa (فيزا)
+  - Selling Without Stock (itm_nexist): Blocked in POS (12 rows itm_nexist=1, 17
+    rows itm_nexist=2 only in early Dec 2023–Apr 2024 startup). Note
+    itm_nexist=1 had itm_cost = 0 while itm_nexist=2 (sales_not_exist_modified)
+    had real COGS (1,695.53).
+
+
+3.2 sth_extra_expenses & Header Discounts (Proven Formula)
+
+
+  - sales_trans_h.total_bill_after_disc equals:
+    \text{total\_bill} - \text{True\_Header\_Discounts} + \text{sth\_extra\_expenses}
+  - Rule: Treat sth_extra_expenses symmetrically opposite to header discounts (+
+    sth_extra_expenses - total_des_mon). Never compute discounts as total_bill -
+    total_bill_after_disc (which turned positive extra expenses into negative
+    discounts!).
+  - CRITICAL DATA ANOMALY GUARD (sth_id = 140062):
+      - On 2026-08-27 21:49:43, invoice sth_id = 140062 (total_bill = 1,194.00)
+        had 8,010,871.00 L.E accidentally typed into sth_extra_expenses
+        (total_bill_after_disc = 8,012,065.00).
+      - Admin offset the POS cash drawer via a Debit Notice (F_Notices,
+        fn_type='2', fn_who_type='3', fn_who_id=1, fn_value = 8,010,871.00,
+        notes: "رقم كتب بالخطأ في خانة المصروفات في فاتورة البيع"), leaving the
+        original invoice untouched.
+      - This single typo also polluted F_Auto_Doc_d accounts 146 (إيرادات أخرى:
+        8.09M) and 96 (زيادة / عجز فى رصيد الخزينة: 8.03M).
+      - Mandatory Rule: Quarantine sth_id = 140062 (or flag sth_extra_expenses
+        > 5,000 in an Anomaly Watchdog) and exclude that 8,010,871.00 outlier
+        from operational revenue, monthly P&L, and GL Other Income!
+
+
+3.3 CRITICAL RETURN & EXCHANGE RECOGNITION RULES (Fixes Double-Subtraction Bug!)
+
+
+Empirically proven across all 153,286 invoices:
+
+
+1.  sales_trans_h Mutates Retroactively on Returns:
+      - Whenever an item is returned (sales_trans_d.itm_back > 0), e-Plus
+        retroactively decreases sales_trans_h.total_bill, total_bill_after_disc,
+        and total_bill_net on the original invoice header!
+      - Meanwhile, sales_trans_d.qnty preserves the original sold quantity, and
+        sales_trans_d.itm_back stores the returned quantity.
+      - Never calculate net revenue as SUM(sales_trans_h.total_bill_after_disc)
+        - SUM(sales_return.returned_items_value) — that subtracts returns TWICE!
+2.  Return-Month Accounting Rule (Cross-Month Returns = 763 docs / 104,592.98
+    L.E):
+      - Pharmacy policy locks returns to recent purchases (~30 days) and
+        requires returns to be recognized in the month of the return
+        (sales_return.sec_insert_date), NOT back-dated to the original sale
+        month.
+      - Exact Return-Month Revenue & COGS Formula:
+          - Original Sale Month Revenue (on h.sec_insert_date): Computed from
+            sales_trans_d using original qnty (((qnty * itm_sell * (1 -
+            itm_dis_per/100)) - itm_dis_mon) * (1 - total_dis_per/100) minus
+            prorated total_des_mon), plus clean sth_extra_expenses (excluding
+            the 8,010,871 typo!).
+          - Original Sale Month COGS (on h.sec_insert_date): SUM(d.qnty *
+            d.itm_cost).
+          - Return Month Deduction (on sr.sec_insert_date): Subtract
+            sr.returned_items_value (or matched itm_back discounted value) from
+            Revenue, and subtract itm_back * itm_cost from COGS — plus include
+            general sales returns from pur_trans_h where pth_sell_back = 1 (7
+            rows, 444.40).
+      - Also check sales_return.new_items_value (27 exchange events totaling
+        1,785.70).
+      - Always use ISNULL(..., 0.0) around NULLIF(h.total_bill, 0) proration
+        expressions to prevent NULL propagation when h.total_bill = 0!
+
+
+4. Procurement, Consignment & Vendor Supply Chain Rules
+
+
+4.1 Filtering & Store Separation
+
+
+  - Always filter active purchases: bill_status <> 1 AND
+    ISNULL(pth_sell_back, 0) = 0.
+  - Store Separation: sto_id = 47 (11,286 commercial bills, 17.83M net) = Owned
+    Purchases; sto_id = 48 (862 bills, 1.61M net) = Consignment Stock Receipts
+    (تحت التصريف).
+  - Crash-Recovery Dummy Vendor (ven_id = 157 مورد جرد): Created during Dec 2023
+    recovery (54 bills, 4,998.74 net) and abandoned. Always separate/isolate
+    ven_id = 157 from commercial distributor analytics!
+
+
+4.2 Exact Purchase Payable Formula (Verified from v_VenTrans)
+
+
+\text{Line Payable} = \left( \text{qnty} \times \left[ \left(\text{itm\_pur\_price} \times \left(1 - \frac{\text{itm\_extra\_dis}}{100}\right) \times \left(1 - \frac{\text{total\_dis\_per}}{100}\right)\right) + \text{itm\_tax\_price} \right] \right) + (\text{itm\_tax\_price} \times \text{bonus}) - \frac{\text{total\_des\_mon}}{\text{no\_of\_items}} + \text{ExtraExpShare} + \text{SourceTax}
+
+
+  - Note: total_dis_per does NOT discount itm_tax_price, and bonus free units
+    still carry itm_tax_price.
+  - pur_trans_h.total_bill = gross before bill-linked return;
+    pur_trans_h.total_after_back = net after bill-linked return
+    (pur_trans_d.itm_back_qty). General returns live in Item_back_h /
+    Item_back_d.
+
+
+4.3 Item_Vendor Double-Discount Guard
+
+
+  - Empirically Proven (49,283 / 49,296 rows): Item_Vendor.itm_pharm_price
+    ALREADY reflects itm_disc1 discounted off itm_sell_price!
+  - Never calculate net cost as itm_pharm_price * (1 - (itm_disc1 + itm_disc2 +
+    itm_disc3)/100) (which double-applies itm_disc1!). Use itm_pharm_price * (1
+    - (itm_disc2 + itm_disc3)/100).
+  - For live distributor price/discount comparison, prioritize actual recent
+    purchase invoices (pur_trans_d + pur_trans_h) over static Item_Vendor
+    quotes.
+
+
+4.4 Vendor Ledger Accounting Convention
+
+
+  - Vendor.ven_current_credit reconciles 0.00 with v_VenTrans across top
+    distributors:
+      - ven_current_credit > 0: Accounts Payable (دائن) — Pharmacy owes
+        distributor.
+      - ven_current_credit < 0: Advance / Over-Remitted / Return Credit (مدين) —
+        Distributor owes pharmacy (commonly caused by issuing post-dated
+        commercial papers/cheques صرف ورقة مالية ahead of invoices, or
+        consignment/general returns exceeding invoices).
+
+
+5. Customers, Receivables & Pseudo-Customer Service Accounts
+
+
+5.1 Accounting Convention & Reconciliation
+
+
+  - Customer.cust_current_credit reconciles closely with v_CustTransClass:
+      - cust_current_credit > 0: Accounts Receivable (مدين) — Customer owes
+        pharmacy.
+      - cust_current_credit < 0: Customer Advance / Internal Bucket (دائن).
+  - No parent/child customer hierarchies (cust_parent = 0 across active
+    customers).
+
+
+5.2 MANDATORY PSEUDO-CUSTOMER ISOLATION (cust_code 18, 35, 32, 55 & Internal Accounts)
+
+
+Four high-volume Customer records are NOT external customers — they are internal
+operational sub-ledgers entered by cust_code in POS/Treasury:
+
+
+1.  cust_code = '18' (قياس سكر | cust_id = 4) — Blood Glucose Testing Service
+    (Cash Ins -18,561, Sales of strips/supplies +17,027, Cash Outs +295).
+2.  cust_code = '35' (قياس ضغط | cust_id = 5) — Blood Pressure Check Service
+    (Cash Ins -7,758, Cash Outs +727, Sales +130).
+3.  cust_code = '32' (تركيبه حصوه | cust_id = 6) — Kidney Stone Compounding
+    Formula (Cash Ins -44,631, Cash Outs +12,241, Sales +376).
+4.  cust_code = '55' (زيادة نقدية / عجز ادوية | cust_id = 61) — Register Cash
+    Overage & Invoice-Mistake Drug Adjustment Bucket (Cash Ins -71,899, Mistake
+    Drug Sales +46,620, Cash Outs +12,606, Returns -1,088).
+
+
+  - Also note tiny internal/misc accounts in Customer: cust_code = '29' (نقود
+    زيادة), '31' (البنت اللي ليها 100 جنيه), '25' (توصيل منزلي), '1' (د\ نبيل
+    كمال).
+  - Rule: Exclude cust_code IN ('18', '35', '32', '55', '29', '31') from
+    external Customer Receivables & Customer Advances! Present 18, 35, 32 (and 7
+    تركيبات) as Pharmacy Clinical Services & Compounding, and 55 (+ 29) as
+    Register & Invoice Reconciliation.
+
+
+5.3 AR Aging Rule (Trigger UPDATEDATE Trap)
+
+
+  - Trigger UPDATEDATE overwrites Customer.sec_update_date = GETDATE() whenever
+    cust_current_credit changes (including partial payments or 0 -> 0 touches).
+  - Rule: Never compute AR aging from Customer.sec_update_date. Compute true
+    aging from v_CustTrans invoice dates vs. FIFO payments.
+
+
+6. POS Shifts, Treasury (F_Cash_Store), Petty Expenses & GL (F_Auto_Doc)
+
+
+6.1 POS Shift Reconciliation Rules (Shift_Changes & Shift_Changes_d)
+
+
+  - Real Cashier Attribution: Shift_Changes.sc_cashier_id is always 1 (Admin).
+    The real closing cashier is TRY_CAST(sec_insert_uid AS DECIMAL(18,0)), and
+    the receiving/next cashier is sc_to_employee.
+  - Payment Columns Mapping:
+      - sc_curr_cash / sc_act_cash = Physical Cash.
+      - sc_curr_credit / sc_act_credit = Visa Card Receipts (NOT customer
+        credit!).
+      - sc_curr_post_pay / sc_act_post_pay = Customer Credit (آجل).
+  - Float & Vault-Drop Chaining (100% verified across 2,137 / 2,137
+    transitions):
+      - sc_curr_cash = sc_start_cash + SUM(scd_d_*) - SUM(scd_c_*).
+      - next_shift.sc_start_cash = sc_curr_cash - sc_trans_value (cash left in
+        drawer as next shift's float).
+      - Cashiers normally count and enter net shift cash excluding the opening
+        float into sc_act_cash (sc_act_cash + sc_start_cash == sc_curr_cash on
+        1,528 shifts; sc_act_cash == sc_curr_cash on 17 shifts).
+      - CRITICAL VARIANCE FORMULA:
+          - If sc_act_cash = 0 AND sc_trans_value > 0: Classify as Quick-Close /
+            Uncounted (لم يتم إدخال الجرد) — NOT a cash shortage!
+          - Else if ABS(sc_act_cash - sc_curr_cash) < 0.05: Variance = 0.00
+            (float counted inside).
+          - Else: Cash_Variance = (sc_act_cash + sc_start_cash) - sc_curr_cash
+            (positive = Surplus; negative = Shortage; note e-Plus UI prints
+            Surplus with a trailing - because it displays Expected - Counted).
+
+
+6.2 F_Cash_Store & Commercial Papers (صرف ورقة مالية) Nuance
+
+
+  - Active accounts (fcs_active = 1): 1 (نقطة بيع 1, fcs_type='1'), 8 (الخزينة
+    الرئيسية, fcs_type='2'), 6 (بنك القاهرة, fcs_type='3'), 17 (بنك كريدي
+    اجريكول مصر, fcs_type='3').
+  - Why fcs_id = 8 (الخزينة الرئيسية) sits at ~20.06M L.E: Shift vault drops
+    (20.11M) flow into fcs_id = 8, whereas 17.45M of vendor settlements were
+    logged as Commercial Papers (fh_trans_type = '2', صرف ورقة مالية) with
+    fhe_paper_status = '0' (16.89M never marked cleared against Safe/Bank, 0
+    rows status '1'), and owner drawings happen outside Genius. Do not present
+    fcs_id = 8 as real physical cash on hand—label it Main Safe Book Ledger
+    (Subject to Uncleared Papers & Owner Drawings).
+
+
+6.3 F_Transaction_Header & Granular Petty-Cash Operating Expenses
+
+
+  - Entity Type Codes (fh_from_type / fh_to_type):
+      - '1' = Customer.cust_id
+      - '2' = Vendor.ven_id
+      - '3' = F_Cash_Store.fcs_id
+      - '5' = Other_Expenses.oe_id (Granular Petty-Cash Operating Expenses!)
+  - F_Notices Entity Type Codes (fn_who_type): '1' = Vendor, '2' = Customer, '3'
+    = Cash Store (F_Cash_Store.fcs_id).
+  - Petty-Cash Operating Expenses: Major overhead (rent, external salaries,
+    owner draws) is managed outside Genius, while store-level petty cash
+    expenses (مياه وكهرباء, اشتراك مترو, بنزين, صيانه, شنط تعبئه, ادوات مكتبيه,
+    دعايه واعلان, بي كونيكت, تليفون و انترنت, اكراميات, تظافه, etc.) are
+    captured accurately by joining F_Transaction_Header (fh_to_type = '5') to
+    Other_Expenses.oe_id (avoiding oe_ac_id duplication) or summarizing
+    F_Auto_Doc_d expense accounts.
+
+
+7 Key Static Lookup Codes
+Item_Origins (io_id): 0=محلى, 1=مستورد, 2=مصنع محلى, 3=مستورد خاص, 4=إستثمارى, 5=أخرى.
+destroy_causes (dc_id): 1=تالف, 2=منتهى صلاحية, 3=خطأ جرد, 4=سرقة, 5=فرق كسور, 7=ركود الصنف, 8=كسر.
+F_Papers (fp_id): 1=شيك, 2=كمبيالة, 3=إيصال أمانة.
+Customer_Type (ct_id): 1=فرد, 2=صيدلية, 3=شركة, 4=تأمين صحى.
+F_Notices_Causes (fnc_id): 1=فرق كسور, 2=أخرى, 3=خصم إضافى, 4=فرق مرتجعات, 5=رصيد إفتتاحى, 6=منتهي الصلاحيه, 7=ركود الصنف, 8=سرقه, 9=مصاريف ارتداد شيك, 10=غرامة تاخير.
+
+
+8 Top-15 Heaviest Active Tables (Updated Nov 29, 2026 Verified Counts):
+watch_qty_chng (397,718), F_Auto_Doc_d (~415k+), sales_trans_d (320,604), F_Auto_Doc_h (183,759), F_Transaction_Header (158,037), sales_trans_h (153,286), ICS_Month_Close (146,367), Item_Catalog (43,558), Item_Class_Store (~33.5k), pur_trans_d (~62k), pur_trans_h (12,210), sales_return (6,480), Shift_Changes (2,138).
+
+File: Genius_DNA_Extraction/201- tables_overview.csv
+---
+schema_name,table_name,row_count,total_space_kb,used_space_kb,status
+dbo,F_Auto_Doc_d,393509,47304,46544,ACTIVE
+dbo,watch_qty_chng,375362,136768,136536,ACTIVE
+dbo,sales_trans_d,302122,188032,169736,ACTIVE
+dbo,F_Auto_Doc_h,173626,30720,28800,ACTIVE
+dbo,F_Transaction_Header,149665,33728,27584,ACTIVE
+dbo,sales_trans_payment,144780,12808,10752,ACTIVE
+dbo,sales_trans_h,144764,116288,90184,ACTIVE
+dbo,ICS_Month_Close,140762,15360,14936,ACTIVE
+dbo,Item_Vendor_history,95946,21568,14232,ACTIVE
+dbo,Item_Vendor,84887,115744,105056,ACTIVE
+dbo,pur_trans_d,58957,54896,29864,ACTIVE
+dbo,Item_Usage_Causes,48457,1800,1776,ACTIVE
+dbo,Item_Catalog,43504,111872,82248,ACTIVE
+dbo,Item_Class_Store,31993,38944,17720,ACTIVE
+dbo,Item_Class,31959,23160,11248,ACTIVE
+dbo,Item_Objects,30780,9472,5744,ACTIVE
+dbo,vendor_credit_chng,12783,8136,4128,ACTIVE
+dbo,customer_credit_chng,12551,7560,4056,ACTIVE
+dbo,pur_trans_h,11474,13416,4216,ACTIVE
+dbo,Item_Changes,7677,4808,1136,ACTIVE
+dbo,sales_return,6138,3912,672,ACTIVE
+dbo,sales_return_payment,6138,3016,488,ACTIVE
+dbo,sales_visa_info,4300,3080,600,ACTIVE
+dbo,log_users,3744,1608,272,ACTIVE
+dbo,Stock_Open_d,3215,1280,792,ACTIVE
+dbo,Shift_Changes,2020,2176,352,ACTIVE
+dbo,Shift_Changes_d,2020,2504,392,ACTIVE
+dbo,Item_Quantity_Changes,1365,1480,264,ACTIVE
+dbo,Inventory_d,1231,328,296,ACTIVE
+dbo,Company,1093,152,104,ACTIVE
+dbo,Item_Expire_Change,629,200,88,ACTIVE
+dbo,F_Account_Chart,601,128,104,ACTIVE
+dbo,F_Transaction_Header_Ext,594,472,136,ACTIVE
+dbo,Other_Expenses,400,56,56,ACTIVE
+dbo,Item_back_d,374,200,88,ACTIVE
+dbo,Stock_Open,346,56,56,ACTIVE
+dbo,Item_Formats,233,32,32,ACTIVE
+dbo,Scientific_Groups,213,32,32,ACTIVE
+dbo,Groups,182,24,24,ACTIVE
+dbo,Item_back_h,159,32,32,ACTIVE
+dbo,Vendor,152,192,128,ACTIVE
+dbo,Customer,89,48,48,ACTIVE
+dbo,Customer_Delivery,89,40,40,ACTIVE
+dbo,F_Notices,89,24,24,ACTIVE
+dbo,sales_trans_d_del,50,24,24,ACTIVE
+dbo,Jobs,42,16,16,ACTIVE
+dbo,item_usage_manner,41,24,24,ACTIVE
+dbo,Inventory_h,31,24,24,ACTIVE
+dbo,Emp_cash_store,30,40,40,ACTIVE
+dbo,F_Account_Settings,29,24,24,ACTIVE
+dbo,Usage_Causes,27,16,16,ACTIVE
+dbo,Emp_Work_Shifts,24,16,16,ACTIVE
+dbo,Emp_Stores,20,24,24,ACTIVE
+dbo,Units,20,16,16,ACTIVE
+dbo,Item_Alternates,19,16,16,ACTIVE
+dbo,sales_trans_h_del,19,24,24,ACTIVE
+dbo,sales_not_exist_modified,17,16,16,ACTIVE
+dbo,F_Cash_Store,14,16,16,ACTIVE
+dbo,Store_Trans,14,16,16,ACTIVE
+dbo,F_Notices_Causes,12,24,24,ACTIVE
+dbo,sys_params,11,24,24,ACTIVE
+dbo,Bank,10,24,24,ACTIVE
+dbo,Emp_Salary,10,16,16,ACTIVE
+dbo,Employee,10,24,24,ACTIVE
+dbo,Store_Trans_h,10,24,24,ACTIVE
+dbo,Users,10,24,24,ACTIVE
+dbo,destroy_causes,7,24,24,ACTIVE
+dbo,F_Transaction_Header_SaveDeleteRecords,7,16,16,ACTIVE
+dbo,sales_trans_d_modified_qnty,7,16,16,ACTIVE
+dbo,Item_Origins,6,24,24,ACTIVE
+dbo,Vendor_Extn,6,16,16,ACTIVE
+dbo,Customer_Type,4,16,16,ACTIVE
+dbo,Qualifications,4,16,16,ACTIVE
+dbo,F_Papers,3,16,16,ACTIVE
+dbo,Store,2,16,16,ACTIVE
+dbo,Customer_Visa,1,16,16,ACTIVE
+dbo,Ph_info,1,16,16,ACTIVE
+dbo,s_sto,1,32,32,ACTIVE
+dbo,Sys_setting,1,664,616,ACTIVE
+
+File: Genius_DNA_Extraction/202- columns_schema.csv
+---
+schema_name,table_name,column_id,column_name,data_type,max_length,precision,scale,is_nullable,is_identity,is_computed,default_constraint
+dbo,Bank,1,bnk_id,decimal,9,18,0,False,True,False,
+dbo,Bank,2,bnk_code,varchar,50,0,0,True,False,False,
+dbo,Bank,3,bnk_name_ar,varchar,50,0,0,True,False,False,
+dbo,Bank,4,bnk_name_en,varchar,50,0,0,True,False,False,
+dbo,Bank,5,bnk_address,varchar,50,0,0,True,False,False,
+dbo,Bank,6,bnk_tel,varchar,50,0,0,True,False,False,
+dbo,Bank,7,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Bank,8,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Bank,9,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Bank,10,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Bank,11,bnk_visa_fee_per,decimal,9,18,2,True,False,False,(0)
+dbo,Company,1,com_id,decimal,9,18,0,False,True,False,
+dbo,Company,2,com_code,varchar,10,0,0,True,False,False,
+dbo,Company,3,com_name_ar,varchar,60,0,0,True,False,False,
+dbo,Company,4,com_name_en,varchar,60,0,0,True,False,False,
+dbo,Company,5,com_tel,varchar,20,0,0,True,False,False,
+dbo,Company,6,com_address,varchar,100,0,0,True,False,False,
+dbo,Company,7,com_usr_code,varchar,20,0,0,True,False,False,
+dbo,Company,8,com_active,char,1,0,0,False,False,False,('1')
+dbo,Company,9,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Company,10,sec_insert_date,datetime,8,23,3,True,False,False,
+dbo,Company,11,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Company,12,sec_update_date,datetime,8,23,3,True,False,False,
+dbo,Customer,1,cust_id,decimal,9,18,0,False,True,False,
+dbo,Customer,2,cust_code,varchar,25,0,0,True,False,False,
+dbo,Customer,3,cust_name_ar,varchar,50,0,0,True,False,False,
+dbo,Customer,4,cust_name_en,varchar,50,0,0,True,False,False,
+dbo,Customer,5,cust_birth_date,smalldatetime,4,16,0,True,False,False,('2007/01/01')
+dbo,Customer,6,cust_gender,char,1,0,0,True,False,False,('0')
+dbo,Customer,7,cust_job,varchar,50,0,0,True,False,False,
+dbo,Customer,8,cust_mobile,varchar,15,0,0,True,False,False,
+dbo,Customer,9,cust_tel,varchar,15,0,0,True,False,False,
+dbo,Customer,10,cust_address,varchar,500,0,0,True,False,False,
+dbo,Customer,11,cust_type,decimal,9,18,0,True,False,False,(1)
+dbo,Customer,12,cust_parent,decimal,9,18,0,True,False,False,(0)
+dbo,Customer,13,cust_active,char,1,0,0,True,False,False,('1')
+dbo,Customer,14,cust_active_date,smalldatetime,4,16,0,True,False,False,(getdate())
+dbo,Customer,15,cust_stop_date,smalldatetime,4,16,0,True,False,False,
+dbo,Customer,16,cust_max_credit,money,8,19,4,True,False,False,(0)
+dbo,Customer,17,cust_current_credit,money,8,19,4,True,False,False,(0)
+dbo,Customer,18,cust_pay_perc,float,8,53,0,True,False,False,(0)
+dbo,Customer,19,cust_discount_level,money,8,19,4,True,False,False,(0)
+dbo,Customer,20,cust_discount_value,money,8,19,4,True,False,False,(0)
+dbo,Customer,21,cust_discount_perc,float,8,53,0,True,False,False,(0)
+dbo,Customer,22,cust_sell_cost,char,1,0,0,True,False,False,(0)
+dbo,Customer,23,cust_profit_perc,float,8,53,0,True,False,False,(0)
+dbo,Customer,24,cust_parent_items,char,1,0,0,True,False,False,('0')
+dbo,Customer,25,cust_parent_groups,char,1,0,0,True,False,False,('0')
+dbo,Customer,26,cust_parent_rules,char,1,0,0,True,False,False,('0')
+dbo,Customer,27,cust_car_number,varchar,50,0,0,True,False,False,
+dbo,Customer,28,cust_payment,int,4,10,0,True,False,False,(1)
+dbo,Customer,29,cust_ph_owner_name,varchar,50,0,0,True,False,False,
+dbo,Customer,30,cust_contract_id,decimal,9,18,0,True,False,False,(0)
+dbo,Customer,31,cust_p_branch_id,decimal,9,18,0,True,False,False,(0)
+dbo,Customer,32,cust_med_insurance,varchar,50,0,0,True,False,False,
+dbo,Customer,33,cust_extra_disc,decimal,9,18,3,True,False,False,(0)
+dbo,Customer,34,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Customer,35,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Customer,36,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Customer,37,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Customer,38,cust_rec_name,int,4,10,0,True,False,False,(1)
+dbo,Customer,39,c_local_items_disc,decimal,9,18,2,True,False,False,(0)
+dbo,Customer,40,c_imported_items_disc,decimal,9,18,2,True,False,False,(0)
+dbo,Customer,41,c_local_made_items_disc,decimal,9,18,2,True,False,False,(0)
+dbo,Customer,42,c_special_import_items_disc,decimal,9,18,2,True,False,False,(0)
+dbo,Customer,43,c_investment_items_disc,decimal,9,18,2,True,False,False,(0)
+dbo,Customer,44,c_other_items_disc,decimal,9,18,2,True,False,False,(0)
+dbo,Customer,45,cust_start_credit,money,8,19,4,True,False,False,(0)
+dbo,Customer,46,cust_start_debit,money,8,19,4,True,False,False,(0)
+dbo,Customer,47,pont2mony,decimal,9,18,2,True,False,False,(0)
+dbo,Customer,48,cust_curr_points,decimal,9,18,2,True,False,False,(0)
+dbo,Customer,49,cust_def_sell_store,decimal,9,18,0,True,False,False,
+dbo,Customer,50,cust_notes,varchar,250,0,0,True,False,False,
+dbo,Customer,51,cust_region_id,int,4,10,0,True,False,False,(0)
+dbo,Customer,52,cust_prevent_credit,int,4,10,0,True,False,False,(0)
+dbo,Customer,53,cust_sell_cost_extra_perc,decimal,5,5,4,True,False,False,
+dbo,Customer,54,cust_allowRemoteAccess,bit,1,1,0,True,False,False,
+dbo,Customer,55,taxregno,varchar,100,0,0,True,False,False,
+dbo,Customer,56,cust_gov_id,int,4,10,0,True,False,False,
+dbo,Customer,57,cust_city_id,int,4,10,0,True,False,False,
+dbo,Customer,58,cust_dc_region_id,int,4,10,0,True,False,False,
+dbo,Customer,59,cust_delivery,decimal,9,18,0,True,False,False,
+dbo,Customer,60,cust_gln_code,varchar,20,0,0,True,False,False,
+dbo,customer_credit_chng,1,cc_id,decimal,9,18,0,False,True,False,
+dbo,customer_credit_chng,2,cc_cust_id,decimal,9,18,0,True,False,False,
+dbo,customer_credit_chng,3,cc_old_credit,money,8,19,4,True,False,False,
+dbo,customer_credit_chng,4,cc_new_credit,money,8,19,4,True,False,False,
+dbo,customer_credit_chng,5,cc_prog_name,varchar,200,0,0,True,False,False,
+dbo,customer_credit_chng,6,cc_pc_name,varchar,200,0,0,True,False,False,
+dbo,customer_credit_chng,7,cc_operation,varchar,50,0,0,True,False,False,
+dbo,customer_credit_chng,8,cc_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Customer_Delivery,1,cd_cust_id,decimal,9,18,0,False,False,False,
+dbo,Customer_Delivery,2,cd_id,decimal,9,18,0,False,False,False,
+dbo,Customer_Delivery,3,cd_contact_person,varchar,50,0,0,True,False,False,
+dbo,Customer_Delivery,4,cd_tel,varchar,50,0,0,True,False,False,
+dbo,Customer_Delivery,5,cd_address,varchar,250,0,0,True,False,False,
+dbo,Customer_Delivery,6,cd_notes,varchar,250,0,0,True,False,False,
+dbo,Customer_Delivery,7,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Customer_Delivery,8,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Customer_Delivery,9,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Customer_Delivery,10,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Customer_Delivery,11,cd_region_id,decimal,9,18,0,True,False,False,
+dbo,Customer_Type,1,ct_id,decimal,9,18,0,False,True,False,
+dbo,Customer_Type,2,ct_name_ar,varchar,50,0,0,True,False,False,
+dbo,Customer_Type,3,ct_name_en,varchar,50,0,0,True,False,False,
+dbo,Customer_Type,4,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Customer_Type,5,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Customer_Type,6,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Customer_Type,7,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Customer_Visa,1,cv_cust_id,decimal,9,18,0,False,False,False,
+dbo,Customer_Visa,2,cv_id,decimal,9,18,0,False,False,False,
+dbo,Customer_Visa,3,cv_name,varchar,50,0,0,True,False,False,
+dbo,Customer_Visa,4,cv_bank_id,decimal,9,18,0,True,False,False,
+dbo,Customer_Visa,5,cv_number,varchar,50,0,0,True,False,False,
+dbo,Customer_Visa,6,cv_expire,varchar,50,0,0,True,False,False,
+dbo,Customer_Visa,7,cv_active,char,1,0,0,True,False,False,('1')
+dbo,Customer_Visa,8,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Customer_Visa,9,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Customer_Visa,10,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Customer_Visa,11,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,destroy_causes,1,dc_id,decimal,9,18,0,False,True,False,
+dbo,destroy_causes,2,dc_code,varchar,50,0,0,True,False,False,
+dbo,destroy_causes,3,dc_name_ar,varchar,50,0,0,True,False,False,
+dbo,destroy_causes,4,dc_name_en,varchar,50,0,0,True,False,False,
+dbo,destroy_causes,5,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,destroy_causes,6,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,destroy_causes,7,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,destroy_causes,8,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Emp_cash_store,1,ecs_e_id,int,4,10,0,True,False,False,
+dbo,Emp_cash_store,2,ecs_sto_id,int,4,10,0,True,False,False,
+dbo,Emp_cash_store,3,ecs_fcs_id,int,4,10,0,True,False,False,
+dbo,Emp_cash_store,4,ecs_insert_uid,int,4,10,0,True,False,False,
+dbo,Emp_cash_store,5,ecs_insert_date,smalldatetime,4,16,0,True,False,False,(getdate())
+dbo,Emp_Salary,1,es_id,decimal,9,18,0,False,True,False,
+dbo,Emp_Salary,2,es_e_id,decimal,9,18,0,False,False,False,
+dbo,Emp_Salary,3,es_date,datetime,8,23,3,False,False,False,
+dbo,Emp_Salary,4,es_Type,char,10,0,0,True,False,False,('1')
+dbo,Emp_Salary,5,es_value,money,8,19,4,True,False,False,(0)
+dbo,Emp_Salary,6,es_over_h,money,8,19,4,True,False,False,(0)
+dbo,Emp_Salary,7,es_insurance_disc,money,8,19,4,True,False,False,(0)
+dbo,Emp_Salary,8,es_tax_disc,money,8,19,4,True,False,False,(0)
+dbo,Emp_Salary,9,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Emp_Salary,10,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Emp_Salary,11,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Emp_Salary,12,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Emp_Stores,1,es_e_id,decimal,9,18,0,False,False,False,
+dbo,Emp_Stores,2,es_sto_id,decimal,9,18,0,False,False,False,
+dbo,Emp_Stores,3,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Emp_Stores,4,sec_insert_date,datetime,8,23,3,True,False,False,
+dbo,Emp_Stores,5,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Emp_Stores,6,sec_update_date,datetime,8,23,3,True,False,False,
+dbo,Emp_Stores,7,es_readOnly,bit,1,1,0,True,False,False,(0)
+dbo,Emp_Work_Shifts,1,ews_id,decimal,9,18,0,False,True,False,
+dbo,Emp_Work_Shifts,2,ews_name,varchar,50,0,0,True,False,False,
+dbo,Emp_Work_Shifts,3,ews_start,varchar,50,0,0,True,False,False,
+dbo,Emp_Work_Shifts,4,ews_end,varchar,50,0,0,True,False,False,
+dbo,Emp_Work_Shifts,5,ews_Sat,int,4,10,0,True,False,False,
+dbo,Emp_Work_Shifts,6,ews_Sun,int,4,10,0,True,False,False,
+dbo,Emp_Work_Shifts,7,ews_Mon,int,4,10,0,True,False,False,
+dbo,Emp_Work_Shifts,8,ews_Tue,int,4,10,0,True,False,False,
+dbo,Emp_Work_Shifts,9,ews_Wed,int,4,10,0,True,False,False,
+dbo,Emp_Work_Shifts,10,ews_Thu,int,4,10,0,True,False,False,
+dbo,Emp_Work_Shifts,11,ews_Fri,int,4,10,0,True,False,False,
+dbo,Emp_Work_Shifts,12,ews_manager,decimal,9,18,0,True,False,False,
+dbo,Emp_Work_Shifts,13,ews_exit_normaly,int,4,10,0,True,False,False,(1)
+dbo,Emp_Work_Shifts,14,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Emp_Work_Shifts,15,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Emp_Work_Shifts,16,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Emp_Work_Shifts,17,sec_update_date,datetime,8,23,3,True,False,False,
+dbo,Employee,1,e_id,decimal,9,18,0,False,True,False,
+dbo,Employee,2,e_code,varchar,50,0,0,True,False,False,
+dbo,Employee,3,e_Name,varchar,50,0,0,False,False,False,
+dbo,Employee,4,e_gender,char,1,0,0,True,False,False,('1')
+dbo,Employee,5,e_job_id,decimal,9,18,0,True,False,False,
+dbo,Employee,6,e_qual_id,decimal,9,18,0,True,False,False,
+dbo,Employee,7,e_birth_date,smalldatetime,4,16,0,True,False,False,
+dbo,Employee,8,e_hire_date,smalldatetime,4,16,0,True,False,False,
+dbo,Employee,9,e_social_status,char,1,0,0,True,False,False,
+dbo,Employee,10,e_mariage_date,smalldatetime,4,16,0,True,False,False,
+dbo,Employee,11,e_work_type,char,10,0,0,True,False,False,
+dbo,Employee,12,e_address,nvarchar,100,0,0,True,False,False,
+dbo,Employee,13,e_mobile,varchar,50,0,0,True,False,False,
+dbo,Employee,14,e_tel,varchar,50,0,0,True,False,False,
+dbo,Employee,15,e_bill_disc_perc,decimal,9,18,2,True,False,False,(0)
+dbo,Employee,16,e_bill_disc_value,decimal,9,18,2,True,False,False,(0)
+dbo,Employee,17,e_active,int,4,10,0,True,False,False,(1)
+dbo,Employee,18,e_n_id,varchar,50,0,0,True,False,False,
+dbo,Employee,19,e_sft_id,decimal,9,18,0,True,False,False,
+dbo,Employee,20,e_delivery,int,4,10,0,True,False,False,(0)
+dbo,Employee,21,e_show_item_cost,int,4,10,0,True,False,False,(0)
+dbo,Employee,22,e_card_print,int,4,10,0,True,False,False,(0)
+dbo,Employee,23,e_ews_id,decimal,9,18,0,True,False,False,
+dbo,Employee,24,e_select_cashier,int,4,10,0,True,False,False,(0)
+dbo,Employee,25,e_change_pc_cashier,int,4,10,0,True,False,False,(0)
+dbo,Employee,26,e_show_shift_details,int,4,10,0,True,False,False,(0)
+dbo,Employee,27,e_change_sales_prices,int,4,10,0,True,False,False,(0)
+dbo,Employee,28,e_change_pur_prices,int,4,10,0,True,False,False,(0)
+dbo,Employee,29,e_exceed_bill_limits,int,4,10,0,True,False,False,(0)
+dbo,Employee,30,e_ret_exceed_price,int,4,10,0,True,False,False,(0)
+dbo,Employee,31,e_can_exchanges,int,4,10,0,True,False,False,(0)
+dbo,Employee,32,e_exceed_gd_bill_limits,int,4,10,0,True,False,False,(0)
+dbo,Employee,33,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Employee,34,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Employee,35,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Employee,36,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Employee,37,e_change_units,int,4,10,0,True,False,False,(0)
+dbo,Employee,38,e_dest_multi_lines,int,4,10,0,True,False,False,(0)
+dbo,Employee,39,e_show_rpt_sales,int,4,10,0,True,False,False,(0)
+dbo,Employee,40,e_show_pnd_bills,int,4,10,0,True,False,False,(0)
+dbo,Employee,41,e_del_pending,int,4,10,0,True,False,False,(0)
+dbo,Employee,42,e_sell_nexist,int,4,10,0,True,False,False,(0)
+dbo,Employee,43,e_chng_cont_dis,int,4,10,0,True,False,False,(0)
+dbo,Employee,44,e_exwd_cont_dis,int,4,10,0,True,False,False,(0)
+dbo,Employee,45,e_show_stock,int,4,10,0,True,False,False,(1)
+dbo,Employee,46,e_sto_id,decimal,9,18,0,True,False,False,(0)
+dbo,Employee,47,e_chg_dis_tot,int,4,10,0,True,False,False,(0)
+dbo,Employee,48,e_shw_sto_grd,int,4,10,0,True,False,False,(0)
+dbo,Employee,49,e_add_pending,int,4,10,0,True,False,False,(0)
+dbo,Employee,50,e_chng_deliv,int,4,10,0,True,False,False,(0)
+dbo,Employee,51,e_pb_add_disc,int,4,10,0,True,False,False,(0)
+dbo,Employee,52,e_pb_edit_disc,int,4,10,0,True,False,False,(0)
+dbo,Employee,53,e_pb_change_tocredit,int,4,10,0,True,False,False,(0)
+dbo,Employee,54,e_max_bills,int,4,10,0,True,False,False,(0)
+dbo,Employee,55,e_ShowUserFinanceOnly,int,4,10,0,True,False,False,(0)
+dbo,Employee,56,e_allow_excd_itm_pur,int,4,10,0,True,False,False,(0)
+dbo,Employee,57,e_allow_single_pur,int,4,10,0,True,False,False,(0)
+dbo,Employee,58,ins_fx_emp,decimal,9,18,2,True,False,False,(0)
+dbo,Employee,59,ins_fx_com,decimal,9,18,2,True,False,False,(0)
+dbo,Employee,60,ins_ch_emp,decimal,9,18,2,True,False,False,(0)
+dbo,Employee,61,ins_ch_com,decimal,9,18,2,True,False,False,(0)
+dbo,Employee,62,ins_fx_amount,money,8,19,4,True,False,False,(0)
+dbo,Employee,63,ins_ch_amount,money,8,19,4,True,False,False,(0)
+dbo,Employee,64,e_tax_allow,money,8,19,4,True,False,False,(0)
+dbo,Employee,65,e_show_total_sales,int,4,10,0,True,False,False,(0)
+dbo,Employee,66,e_acc_id,decimal,9,18,0,True,False,False,
+dbo,Employee,67,e_show_sell_onReturn,int,4,10,0,True,False,False,(1)
+dbo,Employee,68,e_allow_credit_sell,int,4,10,0,True,False,False,(1)
+dbo,Employee,69,e_show_ItemLastTrans,int,4,10,0,True,False,False,(0)
+dbo,Employee,70,e_allow_save_pend,int,4,10,0,True,False,False,(1)
+dbo,Employee,71,e_HideFinanialTotals,int,4,10,0,True,False,False,(0)
+dbo,Employee,72,e_xced_dis_changes,int,4,10,0,True,False,False,(0)
+dbo,Employee,73,e_set_cost_center,int,4,10,0,True,False,False,(0)
+dbo,Employee,74,e_create_coboun,int,4,10,0,True,False,False,(0)
+dbo,Employee,75,e_can_pend,int,4,10,0,True,False,False,(0)
+dbo,Employee,76,e_can_save,int,4,10,0,True,False,False,(0)
+dbo,Employee,77,e_pur_cashOnly,bit,1,1,0,True,False,False,(0)
+dbo,Employee,78,e_can_change_branch,smallint,2,5,0,True,False,False,(0)
+dbo,Employee,79,e_allow_edit_coeff_item,int,4,10,0,True,False,False,
+dbo,Employee,80,e_allow_buylost,int,4,10,0,True,False,False,
+dbo,Employee,81,e_allow_return_visa_cash,int,4,10,0,True,False,False,
+dbo,Employee,82,e_allow_use_extra_cost,int,4,10,0,True,False,False,
+dbo,Employee,83,e_allow_buy_shortage,int,4,10,0,True,False,False,
+dbo,Employee,84,e_allow_suspend_sale_invoice,int,4,10,0,True,False,False,
+dbo,Employee,85,e_allow_return_duration,decimal,9,18,0,True,False,False,
+dbo,Employee,86,e_suspend_cash,decimal,9,18,0,True,False,False,
+dbo,Employee,87,e_suspend_delivery,decimal,9,18,0,True,False,False,
+dbo,Employee,88,e_suspend_visa,decimal,9,18,0,True,False,False,
+dbo,Employee,89,e_suspend_postpone,decimal,9,18,0,True,False,False,
+dbo,Employee,90,e_pur_creditOnly,bit,1,1,0,True,False,False,
+dbo,F_Account_Chart,1,ac_id,decimal,9,18,0,False,True,False,
+dbo,F_Account_Chart,2,ac_code,decimal,9,18,0,True,False,False,
+dbo,F_Account_Chart,3,ac_name_ar,varchar,50,0,0,True,False,False,
+dbo,F_Account_Chart,4,ac_name_en,varchar,50,0,0,True,False,False,
+dbo,F_Account_Chart,5,ac_parent,decimal,9,18,0,True,False,False,
+dbo,F_Account_Chart,6,ac_order,int,4,10,0,True,False,False,
+dbo,F_Account_Chart,7,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,F_Account_Chart,8,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Account_Chart,9,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,F_Account_Chart,10,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Account_Chart,11,open_amount,money,8,19,4,True,False,False,(0)
+dbo,F_Account_Chart,12,ac_start_credit,money,8,19,4,True,False,False,(0)
+dbo,F_Account_Chart,13,ac_start_debit,money,8,19,4,True,False,False,(0)
+dbo,F_Account_Chart,14,ac_type,varchar,10,0,0,True,False,False,
+dbo,F_Account_Chart,15,ac_type_id,decimal,9,18,0,True,False,False,(0)
+dbo,F_Account_Chart,16,ac_hide_begin_credit,int,4,10,0,True,False,False,(1)
+dbo,F_Account_Settings,1,acs_id,numeric,9,18,0,False,True,False,
+dbo,F_Account_Settings,2,acs_code,varchar,50,0,0,True,False,False,
+dbo,F_Account_Settings,3,acs_name_ar,varchar,50,0,0,True,False,False,
+dbo,F_Account_Settings,4,acs_name_en,varchar,50,0,0,True,False,False,
+dbo,F_Account_Settings,5,acs_ac_id,numeric,9,18,0,True,False,False,
+dbo,F_Account_Settings,6,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,F_Account_Settings,7,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Account_Settings,8,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,F_Account_Settings,9,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Auto_Doc_d,1,fad_id,decimal,9,18,0,False,True,False,
+dbo,F_Auto_Doc_d,2,fad_fah_id,decimal,9,18,0,False,False,False,
+dbo,F_Auto_Doc_d,3,fad_group_id,int,4,10,0,True,False,False,
+dbo,F_Auto_Doc_d,4,fad_value,money,8,19,4,True,False,False,(0)
+dbo,F_Auto_Doc_d,5,fad_D_Account_id,decimal,9,18,0,True,False,False,
+dbo,F_Auto_Doc_d,6,fad_D_Account_name,varchar,50,0,0,True,False,False,
+dbo,F_Auto_Doc_d,7,fad_D_object,varchar,5,0,0,True,False,False,
+dbo,F_Auto_Doc_d,8,fad_D_object_id,decimal,9,18,0,True,False,False,
+dbo,F_Auto_Doc_d,9,fad_C_Account_id,decimal,9,18,0,True,False,False,
+dbo,F_Auto_Doc_d,10,fad_C_Account_name,varchar,50,0,0,True,False,False,
+dbo,F_Auto_Doc_d,11,fad_C_object,varchar,5,0,0,True,False,False,
+dbo,F_Auto_Doc_d,12,fad_C_object_id,decimal,9,18,0,True,False,False,
+dbo,F_Auto_Doc_d,13,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,F_Auto_Doc_d,14,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Auto_Doc_h,1,fah_id,decimal,9,18,0,False,True,False,
+dbo,F_Auto_Doc_h,2,fah_type,varchar,25,0,0,True,False,False,
+dbo,F_Auto_Doc_h,3,fah_sto_id,decimal,9,18,0,True,False,False,
+dbo,F_Auto_Doc_h,4,fah_form_text,varchar,50,0,0,True,False,False,
+dbo,F_Auto_Doc_h,5,fah_form_name,varchar,50,0,0,True,False,False,
+dbo,F_Auto_Doc_h,6,fah_form_id,decimal,9,18,0,True,False,False,
+dbo,F_Auto_Doc_h,7,fah_form_notes,varchar,300,0,0,True,False,False,
+dbo,F_Auto_Doc_h,8,fah_ePlus_version,varchar,50,0,0,True,False,False,
+dbo,F_Auto_Doc_h,9,fah_description,varchar,300,0,0,True,False,False,
+dbo,F_Auto_Doc_h,10,fah_total_value,money,8,19,4,True,False,False,
+dbo,F_Auto_Doc_h,11,fah_starting_doc,bit,1,1,0,True,False,False,
+dbo,F_Auto_Doc_h,12,fah_manual_doc,bit,1,1,0,True,False,False,(0)
+dbo,F_Auto_Doc_h,13,fah_computer_name,varchar,50,0,0,True,False,False,
+dbo,F_Auto_Doc_h,14,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,F_Auto_Doc_h,15,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Cash_Store,1,fcs_id,decimal,9,18,0,False,True,False,
+dbo,F_Cash_Store,2,fcs_code,varchar,10,0,0,True,False,False,
+dbo,F_Cash_Store,3,fcs_name_ar,varchar,50,0,0,True,False,False,
+dbo,F_Cash_Store,4,fcs_name_en,varchar,50,0,0,True,False,False,
+dbo,F_Cash_Store,5,fcs_type,char,1,0,0,True,False,False,
+dbo,F_Cash_Store,6,fcs_current_balance,money,8,19,4,True,False,False,
+dbo,F_Cash_Store,7,fcs_location,varchar,50,0,0,True,False,False,
+dbo,F_Cash_Store,8,fcs_account_number,varchar,50,0,0,True,False,False,
+dbo,F_Cash_Store,9,fcs_bank_id,decimal,9,18,0,True,False,False,(0)
+dbo,F_Cash_Store,10,fcs_computer_name,varchar,100,0,0,True,False,False,
+dbo,F_Cash_Store,11,fcs_used,int,4,10,0,True,False,False,(0)
+dbo,F_Cash_Store,12,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,F_Cash_Store,13,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Cash_Store,14,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,F_Cash_Store,15,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Cash_Store,16,fcs_start_credit,money,8,19,4,True,False,False,(0)
+dbo,F_Cash_Store,17,fcs_start_debit,money,8,19,4,True,False,False,(0)
+dbo,F_Cash_Store,18,fcs_ac_id,decimal,9,18,0,True,False,False,(0)
+dbo,F_Cash_Store,19,fcs_active,int,4,10,0,True,False,False,(1)
+dbo,F_Cash_Store,20,pos_serialnumber,varbinary,8000,0,0,True,False,False,
+dbo,F_Cash_Store,21,pos_versionnumber,varbinary,8000,0,0,True,False,False,
+dbo,F_Cash_Store,22,pos_modelframework,varbinary,8000,0,0,True,False,False,
+dbo,F_Cash_Store,23,pos_presharedkey,varbinary,8000,0,0,True,False,False,
+dbo,F_Cash_Store,24,pos_clientId,varbinary,8000,0,0,True,False,False,
+dbo,F_Cash_Store,25,pos_clientsecret,varbinary,8000,0,0,True,False,False,
+dbo,F_Cash_Store,26,branch_code,varchar,15,0,0,True,False,False,
+dbo,F_Notices,1,fn_id,decimal,9,18,0,False,True,False,
+dbo,F_Notices,2,fn_type,char,1,0,0,True,False,False,
+dbo,F_Notices,3,fn_who_type,char,1,0,0,True,False,False,
+dbo,F_Notices,4,fn_who_id,decimal,9,18,0,True,False,False,
+dbo,F_Notices,5,fn_value,money,8,19,4,True,False,False,(0)
+dbo,F_Notices,6,fn_cause_id,decimal,9,18,0,True,False,False,
+dbo,F_Notices,7,fn_notes,varchar,100,0,0,True,False,False,
+dbo,F_Notices,8,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,F_Notices,9,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Notices_Causes,1,fnc_id,decimal,9,18,0,False,True,False,
+dbo,F_Notices_Causes,2,fnc_name_ar,varchar,50,0,0,True,False,False,
+dbo,F_Notices_Causes,3,fnc_name_en,varchar,50,0,0,True,False,False,
+dbo,F_Notices_Causes,4,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,F_Notices_Causes,5,sec_insert_date,datetime,8,23,3,True,False,False,
+dbo,F_Notices_Causes,6,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,F_Notices_Causes,7,sec_update_date,datetime,8,23,3,True,False,False,
+dbo,F_Papers,1,fp_id,decimal,9,18,0,False,True,False,
+dbo,F_Papers,2,fp_code,varchar,10,0,0,True,False,False,
+dbo,F_Papers,3,fp_name_ar,varchar,50,0,0,True,False,False,
+dbo,F_Papers,4,fp_name_en,varchar,50,0,0,True,False,False,
+dbo,F_Papers,5,fp_has_date,char,1,0,0,True,False,False,(0)
+dbo,F_Papers,6,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,F_Papers,7,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Papers,8,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,F_Papers,9,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Transaction_Header,1,fh_id,decimal,9,18,0,False,True,False,
+dbo,F_Transaction_Header,2,fh_trans_type,varchar,2,0,0,True,False,False,
+dbo,F_Transaction_Header,3,fh_trans_type2,varchar,2,0,0,True,False,False,
+dbo,F_Transaction_Header,4,fh_code,varchar,10,0,0,True,False,False,
+dbo,F_Transaction_Header,5,fh_value,money,8,19,4,True,False,False,(0)
+dbo,F_Transaction_Header,6,fh_from_type,varchar,2,0,0,True,False,False,
+dbo,F_Transaction_Header,7,fh_from_id,decimal,9,18,0,True,False,False,
+dbo,F_Transaction_Header,8,fh_to_type,varchar,2,0,0,True,False,False,
+dbo,F_Transaction_Header,9,fh_to_id,decimal,9,18,0,True,False,False,
+dbo,F_Transaction_Header,10,fh_notes,varchar,250,0,0,True,False,False,
+dbo,F_Transaction_Header,11,fh_actual_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Transaction_Header,12,fh_computer,varchar,100,0,0,True,False,False,
+dbo,F_Transaction_Header,13,fh_actual_cashier_id,decimal,9,18,0,True,False,False,
+dbo,F_Transaction_Header,14,fh_form_type,int,4,10,0,True,False,False,(0)
+dbo,F_Transaction_Header,15,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,F_Transaction_Header,16,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Transaction_Header,17,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,F_Transaction_Header,18,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Transaction_Header,19,fh_sto_id,decimal,9,18,0,True,False,False,(0)
+dbo,F_Transaction_Header,20,fh_cost_sto_id,int,4,10,0,True,False,False,
+dbo,F_Transaction_Header_Ext,1,fhe_id,decimal,9,18,0,False,True,False,
+dbo,F_Transaction_Header_Ext,2,fh_id,decimal,9,18,0,True,False,False,
+dbo,F_Transaction_Header_Ext,3,fhe_paper_type,decimal,9,18,0,True,False,False,
+dbo,F_Transaction_Header_Ext,4,fhe_paper_name,varchar,250,0,0,True,False,False,
+dbo,F_Transaction_Header_Ext,5,fhe_paper_number,varchar,50,0,0,True,False,False,
+dbo,F_Transaction_Header_Ext,6,fhe_paper_create_date,smalldatetime,4,16,0,True,False,False,
+dbo,F_Transaction_Header_Ext,7,fhe_paper_valid_date,smalldatetime,4,16,0,True,False,False,
+dbo,F_Transaction_Header_Ext,8,fhe_paper_get_date,smalldatetime,4,16,0,True,False,False,
+dbo,F_Transaction_Header_Ext,9,fhe_paper_deposit_bank_id,decimal,9,18,0,True,False,False,(0)
+dbo,F_Transaction_Header_Ext,10,fhe_paper_status,char,1,0,0,True,False,False,('0')
+dbo,F_Transaction_Header_Ext,11,fhe_paper_status_change_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Transaction_Header_Ext,12,fhe_expenses,money,8,19,4,True,False,False,(0)
+dbo,F_Transaction_Header_Ext,13,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,F_Transaction_Header_Ext,14,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Transaction_Header_Ext,15,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,F_Transaction_Header_Ext,16,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,F_Transaction_Header_Ext,17,fhe_Bank_Deposit_Num,varchar,50,0,0,True,False,False,
+dbo,F_Transaction_Header_Ext,18,fhe_start,int,4,10,0,True,False,False,(0)
+dbo,F_Transaction_Header_Ext,19,fhe_rejected_paied,money,8,19,4,True,False,False,(0)
+dbo,F_Transaction_Header_Ext,20,fhe_rejected_paied_fh_id,decimal,9,18,0,True,False,False,(0)
+dbo,F_Transaction_Header_SaveDeleteRecords,1,fh_id,decimal,9,18,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,2,fh_trans_type,varchar,2,0,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,3,fh_trans_type2,varchar,2,0,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,4,fh_code,varchar,10,0,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,5,fh_value,money,8,19,4,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,6,fh_from_type,varchar,2,0,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,7,fh_from_id,decimal,9,18,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,8,fh_to_type,varchar,2,0,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,9,fh_to_id,decimal,9,18,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,10,fh_notes,varchar,250,0,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,11,fh_actual_date,datetime,8,23,3,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,12,fh_computer,varchar,100,0,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,13,fh_actual_cashier_id,decimal,9,18,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,14,fh_form_type,int,4,10,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,15,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,16,sec_insert_date,datetime,8,23,3,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,17,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,18,sec_update_date,datetime,8,23,3,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,19,fh_sto_id,decimal,9,18,0,True,False,False,
+dbo,F_Transaction_Header_SaveDeleteRecords,20,fh_cost_sto_id,int,4,10,0,True,False,False,
+dbo,Groups,1,g_id,decimal,9,18,0,False,True,False,
+dbo,Groups,2,g_code,varchar,25,0,0,True,False,False,
+dbo,Groups,3,g_name_ar,varchar,50,0,0,True,False,False,
+dbo,Groups,4,g_name_en,varchar,50,0,0,True,False,False,
+dbo,Groups,5,g_parent,decimal,9,18,0,True,False,False,
+dbo,Groups,6,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Groups,7,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Groups,8,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Groups,9,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,ICS_Month_Close,1,c_id,decimal,9,18,0,False,False,False,
+dbo,ICS_Month_Close,2,itm_id,decimal,9,18,0,False,False,False,
+dbo,ICS_Month_Close,3,sto_id,decimal,9,18,0,False,False,False,
+dbo,ICS_Month_Close,4,ven_id,decimal,9,18,0,True,False,False,(0)
+dbo,ICS_Month_Close,5,itm_qty,decimal,9,18,2,True,False,False,(0)
+dbo,ICS_Month_Close,6,pharm_price,money,8,19,4,True,False,False,(0)
+dbo,ICS_Month_Close,7,sell_price,money,8,19,4,True,False,False,(0)
+dbo,ICS_Month_Close,8,sell_tax,money,8,19,4,True,False,False,(0)
+dbo,ICS_Month_Close,9,itm_expiry_date,datetime,8,23,3,True,False,False,
+dbo,ICS_Month_Close,10,itm_purchase_unit,int,4,10,0,True,False,False,
+dbo,ICS_Month_Close,11,itm_unit1_unit2,int,4,10,0,True,False,False,
+dbo,ICS_Month_Close,12,itm_unit1_unit3,int,4,10,0,True,False,False,
+dbo,ICS_Month_Close,13,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Inventory_d,1,invd_id,decimal,9,18,0,False,False,False,
+dbo,Inventory_d,2,invd_inv_id,decimal,9,18,0,False,False,False,
+dbo,Inventory_d,3,invd_itm_id,decimal,9,18,0,True,False,False,
+dbo,Inventory_d,4,invd_c_id,decimal,9,18,0,True,False,False,
+dbo,Inventory_d,5,invd_itm_unit,int,4,10,0,True,False,False,
+dbo,Inventory_d,6,invd_old_qty,decimal,9,18,2,True,False,False,
+dbo,Inventory_d,7,invd_new_qty,decimal,9,18,2,True,False,False,
+dbo,Inventory_d,8,invd_old_exp_date,datetime,8,23,3,True,False,False,
+dbo,Inventory_d,9,invd_new_exp_date,datetime,8,23,3,True,False,False,
+dbo,Inventory_d,10,invd_sell_price,money,8,19,4,True,False,False,
+dbo,Inventory_d,11,invd_pharm_price,money,8,19,4,True,False,False,
+dbo,Inventory_d,12,invd_tax,money,8,19,4,True,False,False,
+dbo,Inventory_d,13,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Inventory_d,14,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Inventory_d,15,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Inventory_d,16,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Inventory_d,17,invd_itm_purchase_unit,int,4,10,0,True,False,False,
+dbo,Inventory_d,18,invd_itm_unit1_unit2,int,4,10,0,True,False,False,
+dbo,Inventory_d,19,invd_itm_unit1_unit3,int,4,10,0,True,False,False,
+dbo,Inventory_d,20,invd_itm_stock,decimal,9,18,2,True,False,False,
+dbo,Inventory_d,21,invd_batch_no_old,varchar,50,0,0,True,False,False,
+dbo,Inventory_d,22,invd_serial_number_old,varchar,100,0,0,True,False,False,
+dbo,Inventory_d,23,invd_batch_no_new,varchar,50,0,0,True,False,False,
+dbo,Inventory_d,24,invd_serial_number_new,varchar,100,0,0,True,False,False,
+dbo,Inventory_h,1,inv_id,decimal,9,18,0,False,True,False,
+dbo,Inventory_h,2,inv_sto_id,decimal,9,18,0,True,False,False,
+dbo,Inventory_h,3,inv_begin_time,datetime,8,23,3,True,False,False,(getdate())
+dbo,Inventory_h,4,inv_no_items,decimal,9,18,0,True,False,False,
+dbo,Inventory_h,5,inv_flag,char,1,0,0,True,False,False,
+dbo,Inventory_h,6,inv_notes,varchar,2000,0,0,True,False,False,
+dbo,Inventory_h,7,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Inventory_h,8,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Inventory_h,9,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Inventory_h,10,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Alternates,1,itm_id,decimal,9,18,0,False,False,False,
+dbo,Item_Alternates,2,alt_itm_id,decimal,9,18,0,False,False,False,
+dbo,Item_Alternates,3,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Alternates,4,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_back_d,1,ibd_id,decimal,9,18,0,False,True,False,
+dbo,Item_back_d,2,ibd_ibh_id,decimal,9,18,0,True,False,False,
+dbo,Item_back_d,3,ibd_s_id,decimal,9,18,0,True,False,False,
+dbo,Item_back_d,4,ibd_itm_id,decimal,9,18,0,True,False,False,
+dbo,Item_back_d,5,ibd_c_id,decimal,9,18,0,True,False,False,
+dbo,Item_back_d,6,ibd_qty,decimal,9,18,2,True,False,False,(0)
+dbo,Item_back_d,7,ibd_exp_date,datetime,8,23,3,True,False,False,
+dbo,Item_back_d,8,ibd_pharm_price,money,8,19,4,True,False,False,(0)
+dbo,Item_back_d,9,ibd_tax_price,money,8,19,4,True,False,False,(0)
+dbo,Item_back_d,10,ibd_source_tax,money,8,19,4,True,False,False,
+dbo,Item_back_d,11,ibd_cause_id,decimal,9,18,0,True,False,False,
+dbo,Item_back_d,12,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Item_back_d,13,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_back_d,14,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Item_back_d,15,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_back_d,16,ibd_notes,varchar,500,0,0,True,False,False,
+dbo,Item_back_d,17,ibd_web_flag,char,1,0,0,True,False,False,('A')
+dbo,Item_back_d,18,ibd_ven_price,money,8,19,4,True,False,False,
+dbo,Item_back_d,19,ibd_ven_tax,money,8,19,4,True,False,False,
+dbo,Item_back_d,20,ibd_ven_notes,varchar,500,0,0,True,False,False,
+dbo,Item_back_d,21,ibd_nqty,decimal,9,18,2,True,False,False,
+dbo,Item_back_d,22,ibd_stk_pharm_prc,money,8,19,4,True,False,False,(0)
+dbo,Item_back_d,23,ibd_stk_tax_prc,money,8,19,4,True,False,False,(0)
+dbo,Item_back_d,24,ibd_itm_purchase_unit,int,4,10,0,True,False,False,
+dbo,Item_back_d,25,ibd_itm_unit1_unit2,int,4,10,0,True,False,False,
+dbo,Item_back_d,26,ibd_itm_unit1_unit3,int,4,10,0,True,False,False,
+dbo,Item_back_d,27,ibd_itm_stock,decimal,9,18,2,True,False,False,
+dbo,Item_back_h,1,ibh_id,decimal,9,18,0,False,True,False,
+dbo,Item_back_h,2,ibh_ven_id,decimal,9,18,0,True,False,False,
+dbo,Item_back_h,3,ibh_total_value,money,8,19,4,True,False,False,(0)
+dbo,Item_back_h,4,ibh_ven_back_conf,varchar,50,0,0,True,False,False,
+dbo,Item_back_h,5,ibh_back_reason,int,4,10,0,True,False,False,(0)
+dbo,Item_back_h,6,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Item_back_h,7,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_back_h,8,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Item_back_h,9,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_back_h,10,ibh_type,int,4,10,0,True,False,False,(0)
+dbo,Item_back_h,11,ibh_notes,varchar,500,0,0,True,False,False,
+dbo,Item_back_h,12,ibh_ven_notes,varchar,500,0,0,True,False,False,
+dbo,Item_back_h,13,ibh_web_flag,char,1,0,0,True,False,False,('N')
+dbo,Item_back_h,14,ibh_pur_id,decimal,9,18,0,True,False,False,(0)
+dbo,Item_back_h,15,ibh_sto_id,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,1,itm_id,decimal,9,18,0,False,True,False,
+dbo,Item_Catalog,2,itm_code,varchar,20,0,0,True,False,False,
+dbo,Item_Catalog,3,itm_code2,varchar,20,0,0,True,False,False,
+dbo,Item_Catalog,4,itm_int_code,varchar,20,0,0,True,False,False,
+dbo,Item_Catalog,5,itm_usr_code,varchar,20,0,0,True,False,False,
+dbo,Item_Catalog,6,itm_name_ar,varchar,100,0,0,True,False,False,
+dbo,Item_Catalog,7,itm_name_en,varchar,100,0,0,True,False,False,
+dbo,Item_Catalog,8,com_id,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,9,itm_com_code,varchar,20,0,0,True,False,False,
+dbo,Item_Catalog,10,itm_has_expire,int,4,10,0,True,False,False,('0')
+dbo,Item_Catalog,11,itm_ismedicine,int,4,10,0,True,False,False,(1)
+dbo,Item_Catalog,12,itm_location,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,13,itm_request_limit,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,14,itm_max_limit,decimal,9,18,0,True,False,False,(0)
+dbo,Item_Catalog,15,itm_min_limit,decimal,9,18,0,True,False,False,(1)
+dbo,Item_Catalog,16,itm_default_limit,decimal,9,18,0,True,False,False,(1)
+dbo,Item_Catalog,17,itm_purchase_unit,decimal,9,18,0,True,False,False,(1)
+dbo,Item_Catalog,18,itm_sell_unit,decimal,9,18,0,True,False,False,(1)
+dbo,Item_Catalog,20,itm_def_sell_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Catalog,21,itm_def_tax,money,8,19,4,True,False,False,(0)
+dbo,Item_Catalog,22,itm_def_pharm_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Catalog,23,itm_active,char,1,0,0,True,False,False,('1')
+dbo,Item_Catalog,24,itm_unit1,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,25,itm_unit2,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,26,itm_unit3,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,27,itm_unit1_unit2,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,28,itm_unit1_unit3,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,29,itm_freez,int,4,10,0,True,False,False,(0)
+dbo,Item_Catalog,30,itm_scientific_n1,nvarchar,400,0,0,True,False,False,
+dbo,Item_Catalog,31,itm_scientific_n2,nvarchar,400,0,0,True,False,False,
+dbo,Item_Catalog,32,itm_g1,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,33,itm_g2,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,34,itm_g3,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,35,itm_scientific_group_id,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,36,itm_usage_manner_id,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,37,itm_effictive,nvarchar,400,0,0,True,False,False,
+dbo,Item_Catalog,38,itm_effictive_perc,varchar,10,0,0,True,False,False,
+dbo,Item_Catalog,39,itm_isprev,int,4,10,0,True,False,False,(0)
+dbo,Item_Catalog,40,itm_itf_id,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,41,itm_stop_sell,int,4,10,0,True,False,False,(0)
+dbo,Item_Catalog,42,itm_stop_pur,int,4,10,0,True,False,False,(0)
+dbo,Item_Catalog,43,itm_print_barcode,int,4,10,0,True,False,False,(1)
+dbo,Item_Catalog,44,itm_allow_discount,int,4,10,0,True,False,False,(1)
+dbo,Item_Catalog,45,itm_max_disc_per,float,8,53,0,True,False,False,(0)
+dbo,Item_Catalog,46,itm_max_disc_val,float,8,53,0,True,False,False,(0)
+dbo,Item_Catalog,47,itm_print_name,int,4,10,0,True,False,False,(1)
+dbo,Item_Catalog,48,itm_sales_avreage_period,int,4,10,0,True,False,False,
+dbo,Item_Catalog,49,itm_purchase_avreage_period,int,4,10,0,True,False,False,
+dbo,Item_Catalog,50,itm_srvc,int,4,10,0,True,False,False,(0)
+dbo,Item_Catalog,51,itm_origin,int,4,10,0,True,False,False,(0)
+dbo,Item_Catalog,52,itm_isShortage,int,4,10,0,True,False,False,((-1))
+dbo,Item_Catalog,53,itm_mid_unit_dif,decimal,9,18,2,True,False,False,(0)
+dbo,Item_Catalog,54,itm_small_unit_dif,decimal,9,18,2,True,False,False,(0)
+dbo,Item_Catalog,55,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Catalog,56,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Catalog,57,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Catalog,58,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Catalog,59,itm_frac_qty,int,4,10,0,True,False,False,(0)
+dbo,Item_Catalog,60,itm_favourite,int,4,10,0,True,False,False,(0)
+dbo,Item_Catalog,61,ucp_code,varchar,50,0,0,True,False,False,
+dbo,Item_Catalog,62,itm_notes,varchar,300,0,0,True,False,False,
+dbo,Item_Catalog,63,itm_sales_disc,decimal,9,18,2,True,False,False,(0)
+dbo,Item_Catalog,64,itm_nopurreturn,int,4,10,0,True,False,False,(0)
+dbo,Item_Catalog,65,itm_name_ar_encrypt,varbinary,8000,0,0,True,False,False,
+dbo,Item_Catalog,66,itm_name_en_encrypt,varbinary,8000,0,0,True,False,False,
+dbo,Item_Catalog,67,itm_price_updated,int,4,10,0,True,False,False,(0)
+dbo,Item_Catalog,68,itm_sell_nostock,int,4,10,0,True,False,False,(0)
+dbo,Item_Catalog,69,itm_taxes_code,varchar,50,0,0,True,False,False,
+dbo,Item_Catalog,70,itm_taxes_approved,int,4,10,0,True,False,False,
+dbo,Item_Catalog,71,itm_taxes_sent,int,4,10,0,True,False,False,
+dbo,Item_Catalog,72,Tax_Category,varchar,250,0,0,True,False,False,
+dbo,Item_Catalog,73,itm_sell_tax,decimal,9,18,2,True,False,False,
+dbo,Item_Catalog,74,itm_tax_code_reject_reason,nvarchar,2000,0,0,True,False,False,
+dbo,Item_Catalog,75,itm_taxes_waiting,int,4,10,0,True,False,False,
+dbo,Item_Catalog,76,itm_taxes_int_code_check,int,4,10,0,True,False,False,
+dbo,Item_Catalog,77,itm_istraced,decimal,9,18,0,True,False,False,
+dbo,Item_Catalog,78,itm_image,image,16,0,0,True,False,False,
+dbo,Item_Changes,1,ich_id,decimal,9,18,0,False,True,False,
+dbo,Item_Changes,2,ich_itm_id,decimal,9,18,0,True,False,False,
+dbo,Item_Changes,3,ich_type,int,4,10,0,True,False,False,
+dbo,Item_Changes,4,ich_sell_price_old,money,8,19,4,True,False,False,(0)
+dbo,Item_Changes,5,ich_pharm_price_old,money,8,19,4,True,False,False,
+dbo,Item_Changes,6,ich_tax_price_old,money,8,19,4,True,False,False,(0)
+dbo,Item_Changes,7,ich_small_unit_old,decimal,9,18,0,True,False,False,
+dbo,Item_Changes,8,ich_mid_unit_old,decimal,9,18,0,True,False,False,
+dbo,Item_Changes,9,ich_sell_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Changes,10,ich_pharm_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Changes,11,ich_tax_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Changes,12,ich_small_unit,decimal,9,18,0,True,False,False,
+dbo,Item_Changes,13,ich_mid_unit,decimal,9,18,0,True,False,False,
+dbo,Item_Changes,14,ich_qty,decimal,9,18,2,True,False,False,
+dbo,Item_Changes,15,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Changes,16,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Changes,17,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Changes,18,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Class,1,c_id,decimal,9,18,0,False,False,False,
+dbo,Item_Class,2,itm_id,decimal,9,18,0,False,False,False,
+dbo,Item_Class,3,stock_id,decimal,9,18,0,False,False,False,(0)
+dbo,Item_Class,4,ven_id,decimal,9,18,0,True,False,False,
+dbo,Item_Class,5,itm_qty,decimal,9,18,2,True,False,False,
+dbo,Item_Class,6,itm_batch_no,varchar,50,0,0,True,False,False,
+dbo,Item_Class,7,itm_expiry_date,varchar,50,0,0,True,False,False,
+dbo,Item_Class,8,Pur_bill_id,decimal,9,18,0,True,False,False,
+dbo,Item_Class,9,Pur_id,decimal,9,18,0,True,False,False,
+dbo,Item_Class,10,pharm_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Class,11,sell_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Class,12,sell_tax,money,8,19,4,True,False,False,(0)
+dbo,Item_Class,13,active_flg,varchar,10,0,0,True,False,False,('A')
+dbo,Item_Class,14,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Class,15,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Class,16,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Class,17,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Class,18,itm_serial_number,varchar,100,0,0,True,False,False,
+dbo,Item_Class_Store,1,c_id,decimal,9,18,0,False,False,False,
+dbo,Item_Class_Store,2,itm_id,decimal,9,18,0,False,False,False,
+dbo,Item_Class_Store,3,sto_id,decimal,9,18,0,False,False,False,
+dbo,Item_Class_Store,4,ven_id,decimal,9,18,0,True,False,False,(0)
+dbo,Item_Class_Store,5,itm_qty,decimal,9,18,2,True,False,False,
+dbo,Item_Class_Store,6,pharm_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Class_Store,7,sell_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Class_Store,8,sell_tax,money,8,19,4,True,False,False,(0)
+dbo,Item_Class_Store,9,itm_expiry_date,datetime,8,23,3,True,False,False,
+dbo,Item_Class_Store,10,itm_location,decimal,9,18,0,True,False,False,
+dbo,Item_Class_Store,11,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Class_Store,12,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Class_Store,13,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Class_Store,14,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Expire_Change,1,iec_id,decimal,9,18,0,False,True,False,
+dbo,Item_Expire_Change,2,iec_sto_id,decimal,9,18,0,True,False,False,
+dbo,Item_Expire_Change,3,iec_itm_id,decimal,9,18,0,True,False,False,
+dbo,Item_Expire_Change,4,iec_c_id,decimal,9,18,0,True,False,False,
+dbo,Item_Expire_Change,5,iec_old_expire,datetime,8,23,3,True,False,False,
+dbo,Item_Expire_Change,6,iec_new_expire,datetime,8,23,3,True,False,False,
+dbo,Item_Expire_Change,7,iec_old_qty,decimal,9,18,2,True,False,False,(0)
+dbo,Item_Expire_Change,8,iec_new_qty,decimal,9,18,2,True,False,False,(0)
+dbo,Item_Expire_Change,9,iec_form,int,4,10,0,True,False,False,
+dbo,Item_Expire_Change,10,iec_itm_sell_price,money,8,19,4,True,False,False,
+dbo,Item_Expire_Change,11,sec_insert_uid,decimal,9,18,0,True,False,False,
+dbo,Item_Expire_Change,12,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Formats,1,itf_id,decimal,9,18,0,False,True,False,
+dbo,Item_Formats,2,itf_code,varchar,10,0,0,True,False,False,
+dbo,Item_Formats,3,itf_name_ar,varchar,50,0,0,True,False,False,
+dbo,Item_Formats,4,itf_name_en,varchar,50,0,0,True,False,False,
+dbo,Item_Formats,5,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Formats,6,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Formats,7,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Formats,8,sec_update_date,datetime,8,23,3,True,False,False,
+dbo,Item_Objects,1,io_id,decimal,9,18,0,False,True,False,
+dbo,Item_Objects,2,io_itm_id,decimal,9,18,0,False,False,False,
+dbo,Item_Objects,3,io_itm_int,varchar,20,0,0,False,False,False,
+dbo,Item_Objects,4,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Objects,5,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Objects,6,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Objects,7,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Origins,1,io_id,smallint,2,5,0,False,False,False,
+dbo,Item_Origins,2,io_text_ar,varchar,20,0,0,False,False,False,
+dbo,Item_Quantity_Changes,1,iqc_id,decimal,9,18,0,False,True,False,
+dbo,Item_Quantity_Changes,2,iqc_itm_id,decimal,9,18,0,True,False,False,
+dbo,Item_Quantity_Changes,3,iqc_store_id,decimal,9,18,0,True,False,False,
+dbo,Item_Quantity_Changes,4,iqc_c_id,decimal,9,18,0,True,False,False,
+dbo,Item_Quantity_Changes,5,iqc_old_quantity,decimal,9,18,2,True,False,False,(0)
+dbo,Item_Quantity_Changes,6,iqc_new_quantity,decimal,9,18,2,True,False,False,(0)
+dbo,Item_Quantity_Changes,7,iqc_expiry,datetime,8,23,3,True,False,False,
+dbo,Item_Quantity_Changes,8,iqc_pharm_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Quantity_Changes,9,iqc_sell_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Quantity_Changes,10,iqc_tax,money,8,19,4,True,False,False,(0)
+dbo,Item_Quantity_Changes,11,iqc_notes,nvarchar,100,0,0,True,False,False,
+dbo,Item_Quantity_Changes,12,iqc_ven_id,decimal,9,18,0,True,False,False,
+dbo,Item_Quantity_Changes,13,iqc_pur_date,datetime,8,23,3,True,False,False,
+dbo,Item_Quantity_Changes,14,iqc_store_date,datetime,8,23,3,True,False,False,
+dbo,Item_Quantity_Changes,15,iqc_dc_id,decimal,9,18,0,True,False,False,(0)
+dbo,Item_Quantity_Changes,16,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Quantity_Changes,17,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Quantity_Changes,18,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Quantity_Changes,19,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Quantity_Changes,20,iqc_itm_purchase_unit,int,4,10,0,True,False,False,
+dbo,Item_Quantity_Changes,21,iqc_itm_unit1_unit2,int,4,10,0,True,False,False,
+dbo,Item_Quantity_Changes,22,iqc_itm_unit1_unit3,int,4,10,0,True,False,False,
+dbo,Item_Quantity_Changes,23,iqc_itm_stock,decimal,9,18,2,True,False,False,
+dbo,Item_Usage_Causes,1,iuc_itm_id,decimal,9,18,0,False,False,False,
+dbo,Item_Usage_Causes,2,iuc_uc_id,decimal,9,18,0,False,False,False,
+dbo,Item_Usage_Causes,3,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Usage_Causes,4,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,item_usage_manner,1,ium_id,decimal,9,18,0,False,True,False,
+dbo,item_usage_manner,2,ium_code,varchar,50,0,0,True,False,False,
+dbo,item_usage_manner,3,ium_name_ar,varchar,50,0,0,True,False,False,
+dbo,item_usage_manner,4,ium_name_en,varchar,50,0,0,True,False,False,
+dbo,item_usage_manner,5,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,item_usage_manner,6,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,item_usage_manner,7,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,item_usage_manner,8,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Vendor,1,itm_ven_id,decimal,9,18,0,False,True,False,
+dbo,Item_Vendor,2,itm_id,decimal,9,18,0,False,False,False,
+dbo,Item_Vendor,3,ven_id,decimal,9,18,0,False,False,False,
+dbo,Item_Vendor,4,itm_ven_code,varchar,50,0,0,True,False,False,
+dbo,Item_Vendor,5,itm_pharm_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Vendor,6,itm_tax,money,8,19,4,True,False,False,(0)
+dbo,Item_Vendor,7,itm_sell_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Vendor,8,itm_disc1,decimal,9,18,2,True,False,False,(0)
+dbo,Item_Vendor,9,itm_disc2,decimal,9,18,2,True,False,False,(0)
+dbo,Item_Vendor,10,itm_disc3,decimal,9,18,2,True,False,False,(0)
+dbo,Item_Vendor,11,stock_flag,varchar,5,0,0,True,False,False,
+dbo,Item_Vendor,12,quta_flag,varchar,5,0,0,True,False,False,
+dbo,Item_Vendor,13,pro_flag,varchar,5,0,0,True,False,False,
+dbo,Item_Vendor,14,avail_flag,varchar,5,0,0,True,False,False,
+dbo,Item_Vendor,15,itm_pricing_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Vendor,16,last_stock_update,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Vendor,17,last_quta_update,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Vendor,18,last_pro_update,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Vendor,19,last_price_update,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Vendor,20,last_avail_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Vendor,21,itm_min_expire,int,4,10,0,True,False,False,(0)
+dbo,Item_Vendor,22,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Vendor,23,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Vendor,24,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Vendor,25,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Vendor_history,1,itm_ven_histo_id,decimal,9,18,0,False,True,False,
+dbo,Item_Vendor_history,2,itm_id,decimal,9,18,0,True,False,False,
+dbo,Item_Vendor_history,3,ven_id,decimal,9,18,0,True,False,False,
+dbo,Item_Vendor_history,4,itm_pharm_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Vendor_history,5,itm_tax,money,8,19,4,True,False,False,(0)
+dbo,Item_Vendor_history,6,itm_sell_price,money,8,19,4,True,False,False,(0)
+dbo,Item_Vendor_history,7,itm_pricing_date,datetime,8,23,3,True,False,False,
+dbo,Item_Vendor_history,8,itm_disc1,decimal,9,18,2,True,False,False,(0)
+dbo,Item_Vendor_history,9,itm_disc2,decimal,9,18,2,True,False,False,(0)
+dbo,Item_Vendor_history,10,itm_disc3,decimal,9,18,2,True,False,False,(0)
+dbo,Item_Vendor_history,11,sec_insert_uid,varchar,50,0,0,True,False,False,('-1')
+dbo,Item_Vendor_history,12,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Item_Vendor_history,13,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Item_Vendor_history,14,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Jobs,1,j_id,decimal,9,18,0,False,True,False,
+dbo,Jobs,2,j_name_ar,varchar,50,0,0,True,False,False,
+dbo,Jobs,3,j_name_en,varchar,50,0,0,True,False,False,
+dbo,Jobs,4,j_min_salary,money,8,19,4,True,False,False,
+dbo,Jobs,5,j_max_salary,money,8,19,4,True,False,False,
+dbo,Jobs,6,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Jobs,7,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Jobs,8,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Jobs,9,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,log_users,1,lg_id,decimal,9,18,0,False,True,False,
+dbo,log_users,2,lg_usr_id,varchar,50,0,0,True,False,False,
+dbo,log_users,3,lg_begin_tm,datetime,8,23,3,True,False,False,(getdate())
+dbo,log_users,4,lg_close_tm,datetime,8,23,3,True,False,False,
+dbo,log_users,5,computer_nm,varchar,50,0,0,True,False,False,
+dbo,log_users,6,f_cash_store_id,decimal,9,18,0,True,False,False,
+dbo,log_users,7,prog_ver,varchar,50,0,0,True,False,False,
+dbo,Other_Expenses,1,oe_id,decimal,9,18,0,False,True,False,
+dbo,Other_Expenses,2,oe_code,varchar,20,0,0,True,False,False,
+dbo,Other_Expenses,3,oe_name_ar,varchar,50,0,0,True,False,False,
+dbo,Other_Expenses,4,oe_name_en,varchar,50,0,0,True,False,False,
+dbo,Other_Expenses,5,oe_active,char,1,0,0,True,False,False,('1')
+dbo,Other_Expenses,6,sec_insert_uid,varchar,25,0,0,True,False,False,
+dbo,Other_Expenses,7,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Other_Expenses,8,sec_update_uid,varchar,25,0,0,True,False,False,
+dbo,Other_Expenses,9,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Other_Expenses,10,oe_ac_id,decimal,9,18,0,True,False,False,
+dbo,Ph_info,1,ph_id,decimal,9,18,0,False,True,False,
+dbo,Ph_info,2,ph_name_ar,varchar,50,0,0,True,False,False,
+dbo,Ph_info,3,ph_name_en,varchar,50,0,0,True,False,False,
+dbo,Ph_info,4,ph_tel,varchar,15,0,0,True,False,False,
+dbo,Ph_info,5,ph_owner,varchar,50,0,0,True,False,False,
+dbo,Ph_info,6,ph_gm_name,varchar,50,0,0,True,False,False,
+dbo,Ph_info,7,ph_owner_tel,varchar,15,0,0,True,False,False,
+dbo,Ph_info,8,ph_owner_mobile,varchar,15,0,0,True,False,False,
+dbo,Ph_info,9,ph_gm_tel,varchar,15,0,0,True,False,False,
+dbo,Ph_info,10,ph_gm_mobile,varchar,15,0,0,True,False,False,
+dbo,Ph_info,11,ph_loc,varchar,50,0,0,True,False,False,
+dbo,Ph_info,12,ph_owner_address,varchar,50,0,0,True,False,False,
+dbo,Ph_info,13,ph_gm_address,varchar,50,0,0,True,False,False,
+dbo,Ph_info,14,ph_code,varchar,10,0,0,True,False,False,
+dbo,Ph_info,15,ph_comm_no,varchar,100,0,0,True,False,False,
+dbo,Ph_info,16,ph_taxcard_no,varchar,100,0,0,True,False,False,
+dbo,Ph_info,17,ph_win_name,varchar,50,0,0,True,False,False,
+dbo,Ph_info,18,ph_win_password,binary,10,0,0,True,False,False,
+dbo,Ph_info,19,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Ph_info,20,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Ph_info,21,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Ph_info,22,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Ph_info,23,ph_license_num,varchar,10,0,0,True,False,False,
+dbo,pur_trans_d,1,ptd_id,decimal,9,18,0,False,False,False,(0)
+dbo,pur_trans_d,2,pth_id,decimal,9,18,0,False,False,False,
+dbo,pur_trans_d,3,itm_id,decimal,9,18,0,False,False,False,
+dbo,pur_trans_d,4,c_id,decimal,9,18,0,False,False,False,
+dbo,pur_trans_d,5,exp_date,datetime,8,23,3,True,False,False,
+dbo,pur_trans_d,6,qnty,float,8,53,0,False,False,False,(0)
+dbo,pur_trans_d,7,bonus,float,8,53,0,True,False,False,(0)
+dbo,pur_trans_d,8,itm_sell,money,8,19,4,True,False,False,(0)
+dbo,pur_trans_d,9,itm_cost,money,8,19,4,True,False,False,(0)
+dbo,pur_trans_d,10,itm_pur_price,money,8,19,4,True,False,False,(0)
+dbo,pur_trans_d,11,itm_tax_price,money,8,19,4,True,False,False,(0)
+dbo,pur_trans_d,12,itm_extra_dis,decimal,9,18,3,True,False,False,
+dbo,pur_trans_d,13,itm_dis_mon,money,8,19,4,True,False,False,(0)
+dbo,pur_trans_d,14,itm_dis_per,float,8,53,0,True,False,False,(0)
+dbo,pur_trans_d,15,itm_back,int,4,10,0,True,False,False,(0)
+dbo,pur_trans_d,16,itm_back_qty,decimal,9,18,2,True,False,False,(0)
+dbo,pur_trans_d,17,itm_back_pharm,money,8,19,4,True,False,False,(0)
+dbo,pur_trans_d,18,itm_back_tax,money,8,19,4,True,False,False,(0)
+dbo,pur_trans_d,19,col1,varchar,60,0,0,True,False,False,
+dbo,pur_trans_d,20,col2,decimal,9,18,0,True,False,False,
+dbo,pur_trans_d,21,col3,float,8,53,0,True,False,False,
+dbo,pur_trans_d,22,sec_insert_uid,char,10,0,0,True,False,False,
+dbo,pur_trans_d,23,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,pur_trans_d,24,sec_update_uid,char,10,0,0,True,False,False,
+dbo,pur_trans_d,25,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,pur_trans_d,26,itm_back_bonus,decimal,9,18,2,True,False,False,(0)
+dbo,pur_trans_d,27,ptd_itm_factor,decimal,9,18,2,True,False,False,(0)
+dbo,pur_trans_d,28,ptd_stk_pharm_prc_r,money,8,19,4,True,False,False,(0)
+dbo,pur_trans_d,29,ptd_stk_tax_prc_r,money,8,19,4,True,False,False,(0)
+dbo,pur_trans_d,30,ptd_stk_qty,decimal,9,18,2,True,False,False,(0)
+dbo,pur_trans_d,31,ptd_itm_purchase_unit,int,4,10,0,True,False,False,
+dbo,pur_trans_d,32,ptd_itm_unit1_unit2,int,4,10,0,True,False,False,
+dbo,pur_trans_d,33,ptd_itm_unit1_unit3,int,4,10,0,True,False,False,
+dbo,pur_trans_d,34,ptd_r_itm_purchase_unit,int,4,10,0,True,False,False,
+dbo,pur_trans_d,35,ptd_r_itm_unit1_unit2,int,4,10,0,True,False,False,
+dbo,pur_trans_d,36,ptd_r_itm_unit1_unit3,int,4,10,0,True,False,False,
+dbo,pur_trans_d,37,ptd_r_itm_stock,decimal,9,18,2,True,False,False,
+dbo,pur_trans_d,38,ptd_batch,varchar,20,0,0,True,False,False,
+dbo,pur_trans_d,39,ptd_serial_number,varchar,100,0,0,True,False,False,
+dbo,pur_trans_h,1,pth_id,decimal,9,18,0,False,True,False,
+dbo,pur_trans_h,2,sto_id,decimal,9,18,0,True,False,False,
+dbo,pur_trans_h,3,ven_id,decimal,9,18,0,True,False,False,
+dbo,pur_trans_h,4,pur_ord_id,decimal,9,18,0,True,False,False,(0)
+dbo,pur_trans_h,5,pur_typ,int,4,10,0,True,False,False,
+dbo,pur_trans_h,6,no_of_items,int,4,10,0,True,False,False,
+dbo,pur_trans_h,7,total_bill,money,8,19,4,True,False,False,
+dbo,pur_trans_h,8,total_dis_per,float,8,53,0,True,False,False,
+dbo,pur_trans_h,9,total_des_mon,money,8,19,4,True,False,False,
+dbo,pur_trans_h,10,emp_id,decimal,9,18,0,True,False,False,
+dbo,pur_trans_h,12,p_other_expenses,money,8,19,4,True,False,False,
+dbo,pur_trans_h,13,Vendor_Details,varchar,255,0,0,True,False,False,
+dbo,pur_trans_h,14,ven_bill_no,varchar,50,0,0,True,False,False,
+dbo,pur_trans_h,15,ven_bill_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,pur_trans_h,16,total_after_back,money,8,19,4,True,False,False,(0)
+dbo,pur_trans_h,17,bill_status,int,4,10,0,True,False,False,(0)
+dbo,pur_trans_h,18,pth_back_reason,int,4,10,0,True,False,False,(0)
+dbo,pur_trans_h,19,pth_ven_back_conf,varchar,50,0,0,True,False,False,
+dbo,pur_trans_h,20,fh_id,decimal,9,18,0,True,False,False,(0)
+dbo,pur_trans_h,21,bonus_calc,int,4,10,0,True,False,False,(0)
+dbo,pur_trans_h,22,pth_sell_back,int,4,10,0,True,False,False,(0)
+dbo,pur_trans_h,23,temp_col3,varchar,60,0,0,True,False,False,
+dbo,pur_trans_h,24,temp_col4,varchar,255,0,0,True,False,False,
+dbo,pur_trans_h,25,temp_col5,int,4,10,0,True,False,False,
+dbo,pur_trans_h,26,temp_col6,decimal,9,18,0,True,False,False,
+dbo,pur_trans_h,27,temp_col7,float,8,53,0,True,False,False,
+dbo,pur_trans_h,28,temp_col8,money,8,19,4,True,False,False,
+dbo,pur_trans_h,29,sec_insert_uid,decimal,9,18,0,True,False,False,
+dbo,pur_trans_h,30,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,pur_trans_h,31,sec_update_uid,decimal,9,18,0,True,False,False,
+dbo,pur_trans_h,32,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,pur_trans_h,33,cust_id,decimal,9,18,0,True,False,False,(0)
+dbo,pur_trans_h,34,pth_paid,money,8,19,4,True,False,False,(0)
+dbo,pur_trans_h,35,p_other_expenses_cost,int,4,10,0,True,False,False,(0)
+dbo,pur_trans_h,36,pth_return_payment,int,4,10,0,True,False,False,
+dbo,pur_trans_h,37,pth_source_tax,decimal,9,18,2,True,False,False,(0)
+dbo,pur_trans_h,38,pth_source_tax_return,decimal,9,18,2,True,False,False,(0)
+dbo,pur_trans_h,39,pth_notice_old_old,text,16,0,0,True,False,False,
+dbo,pur_trans_h,40,pth_notice,varchar,300,0,0,True,False,False,
+dbo,pur_trans_h,41,pth_notice_old,text,16,0,0,True,False,False,
+dbo,pur_trans_h,42,pth_dc_billId,int,4,10,0,True,False,False,
+dbo,Qualifications,1,q_id,decimal,9,18,0,False,True,False,
+dbo,Qualifications,2,q_name_ar,varchar,50,0,0,True,False,False,
+dbo,Qualifications,3,q_name_en,varchar,50,0,0,True,False,False,
+dbo,Qualifications,4,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Qualifications,5,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Qualifications,6,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Qualifications,7,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,s_sto,1,ss_id,decimal,9,18,0,False,True,False,
+dbo,s_sto,2,ss_pwd,binary,50,0,0,True,False,False,
+dbo,s_sto,3,ss_each_form,int,4,10,0,True,False,False,
+dbo,s_sto,4,ss_hot_key,char,1,0,0,True,False,False,
+dbo,s_sto,5,ss_months_before_expiry,int,4,10,0,True,False,False,(2)
+dbo,s_sto,6,ss_show_protected_stores_in_report,int,4,10,0,True,False,False,(1)
+dbo,s_sto,7,ss_def_sell_sto,decimal,9,18,0,True,False,False,(1)
+dbo,s_sto,8,ss_def_pur_sto,decimal,9,18,0,True,False,False,(1)
+dbo,s_sto,9,ss_def_pur_bonus_save,int,4,10,0,True,False,False,(0)
+dbo,s_sto,10,ss_chk_expire_on_pur,int,4,10,0,True,False,False,(0)
+dbo,s_sto,11,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,s_sto,12,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,s_sto,13,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,s_sto,14,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,s_sto,15,ss_pur_tax_calc,int,4,10,0,True,False,False,(0)
+dbo,s_sto,16,ss_pur_allow_user_modify,int,4,10,0,True,False,False,(0)
+dbo,s_sto,17,ss_pend_affect_stk,int,4,10,0,True,False,False,(0)
+dbo,sales_not_exist_modified,1,sth_id,decimal,9,18,0,False,False,False,
+dbo,sales_not_exist_modified,2,std_id,decimal,9,18,0,False,False,False,
+dbo,sales_not_exist_modified,3,itm_id,decimal,9,18,0,False,False,False,
+dbo,sales_not_exist_modified,4,c_id,decimal,9,18,0,False,False,False,
+dbo,sales_not_exist_modified,5,exp_date,datetime,8,23,3,True,False,False,
+dbo,sales_not_exist_modified,6,qnty,float,8,53,0,False,False,False,
+dbo,sales_not_exist_modified,7,itm_unit,int,4,10,0,True,False,False,
+dbo,sales_not_exist_modified,8,itm_sell,money,8,19,4,False,False,False,
+dbo,sales_not_exist_modified,9,itm_cost,money,8,19,4,True,False,False,
+dbo,sales_not_exist_modified,10,itm_dis_mon,money,8,19,4,True,False,False,(0)
+dbo,sales_not_exist_modified,11,itm_dis_per,float,8,53,0,True,False,False,(0)
+dbo,sales_not_exist_modified,12,itm_back,decimal,9,10,2,True,False,False,(0)
+dbo,sales_not_exist_modified,13,itm_back_price,money,8,19,4,True,False,False,(0)
+dbo,sales_not_exist_modified,14,itm_aver_cost,money,8,19,4,True,False,False,(0)
+dbo,sales_not_exist_modified,15,sec_insert_uid,char,10,0,0,True,False,False,
+dbo,sales_not_exist_modified,16,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,sales_not_exist_modified,17,ClassStockAfter,decimal,9,18,2,True,False,False,
+dbo,sales_return,1,sr_id,decimal,9,18,0,False,True,False,
+dbo,sales_return,2,sth_id,decimal,9,18,0,False,False,False,
+dbo,sales_return,3,returned_items_no,int,4,10,0,True,False,False,
+dbo,sales_return,4,returned_items_value,money,8,19,4,True,False,False,
+dbo,sales_return,5,new_items_no,int,4,10,0,True,False,False,
+dbo,sales_return,6,new_items_value,money,8,19,4,True,False,False,
+dbo,sales_return,7,sec_insert_uid,decimal,9,18,0,True,False,False,
+dbo,sales_return,8,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,sales_return,9,sec_update_uid,decimal,9,18,0,True,False,False,
+dbo,sales_return,10,sec_update_date,datetime,8,23,3,True,False,False,
+dbo,sales_return,11,UUID,varchar,100,0,0,True,False,False,
+dbo,sales_return,12,SubmissionId,varchar,100,0,0,True,False,False,
+dbo,sales_return,13,SendDate,datetime,8,23,3,True,False,False,
+dbo,sales_return,14,sth_extra_expenses_back,money,8,19,4,True,False,False,
+dbo,sales_return,15,total_back_tax,decimal,9,18,3,True,False,False,
+dbo,sales_return,16,isvalid,decimal,9,18,0,True,False,False,
+dbo,sales_return_payment,1,srp_sto_id,int,4,10,0,False,False,False,
+dbo,sales_return_payment,2,srp_sr_id,decimal,9,18,0,False,False,False,
+dbo,sales_return_payment,3,srp_sr_type,int,4,10,0,True,False,False,
+dbo,sales_return_payment,4,srp_pt_id,int,4,10,0,False,False,False,
+dbo,sales_return_payment,5,srp_fcs_id,int,4,10,0,False,False,False,
+dbo,sales_return_payment,6,srp_value,money,8,19,4,True,False,False,
+dbo,sales_return_payment,7,srp_version,varchar,100,0,0,True,False,False,
+dbo,sales_return_payment,8,srp_pc_name,varchar,100,0,0,True,False,False,
+dbo,sales_return_payment,9,srp_insert_uid,int,4,10,0,True,False,False,
+dbo,sales_return_payment,10,srp_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,sales_trans_d,1,std_id,decimal,9,18,0,False,False,False,
+dbo,sales_trans_d,2,sth_id,decimal,9,18,0,False,False,False,
+dbo,sales_trans_d,3,itm_id,decimal,9,18,0,False,False,False,
+dbo,sales_trans_d,4,c_id,decimal,9,18,0,False,False,False,
+dbo,sales_trans_d,5,exp_date,varchar,20,0,0,True,False,False,
+dbo,sales_trans_d,6,qnty,float,8,53,0,False,False,False,
+dbo,sales_trans_d,7,itm_unit,int,4,10,0,True,False,False,
+dbo,sales_trans_d,8,itm_sell,money,8,19,4,False,False,False,
+dbo,sales_trans_d,9,itm_cost,money,8,19,4,True,False,False,
+dbo,sales_trans_d,10,itm_dis_mon,money,8,19,4,True,False,False,(0)
+dbo,sales_trans_d,11,itm_dis_per,float,8,53,0,True,False,False,(0)
+dbo,sales_trans_d,12,itm_back,decimal,9,10,2,True,False,False,(0)
+dbo,sales_trans_d,13,itm_back_price,money,8,19,4,True,False,False,(0)
+dbo,sales_trans_d,14,itm_aver_cost,money,8,19,4,True,False,False,(0)
+dbo,sales_trans_d,15,col1,varchar,60,0,0,True,False,False,
+dbo,sales_trans_d,16,col2,decimal,9,18,0,True,False,False,
+dbo,sales_trans_d,17,col3,float,8,53,0,True,False,False,
+dbo,sales_trans_d,18,sec_insert_uid,char,10,0,0,True,False,False,
+dbo,sales_trans_d,19,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,sales_trans_d,20,sec_update_uid,char,10,0,0,True,False,False,
+dbo,sales_trans_d,21,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,sales_trans_d,22,itm_nexist,int,4,10,0,True,False,False,(0)
+dbo,sales_trans_d,23,std_itm_purchase_unit,int,4,10,0,True,False,False,
+dbo,sales_trans_d,24,std_itm_unit1_unit2,int,4,10,0,True,False,False,
+dbo,sales_trans_d,25,std_itm_unit1_unit3,int,4,10,0,True,False,False,
+dbo,sales_trans_d,26,std_itm_stock,decimal,9,18,2,True,False,False,
+dbo,sales_trans_d,27,std_r_itm_purchase_unit,int,4,10,0,True,False,False,
+dbo,sales_trans_d,28,std_r_itm_unit1_unit2,int,4,10,0,True,False,False,
+dbo,sales_trans_d,29,std_r_itm_unit1_unit3,int,4,10,0,True,False,False,
+dbo,sales_trans_d,30,std_r_itm_stock,decimal,9,18,2,True,False,False,
+dbo,sales_trans_d,31,std_itm_origin,int,4,10,0,True,False,False,
+dbo,sales_trans_d,32,std_batch,varchar,20,0,0,True,False,False,
+dbo,sales_trans_d,33,std_cat_sell_price,decimal,5,9,2,True,False,False,
+dbo,sales_trans_d,34,itm_tax,decimal,9,18,3,True,False,False,
+dbo,sales_trans_d,35,itm_back_tax,decimal,9,18,3,True,False,False,
+dbo,sales_trans_d,36,std_serial_number,varchar,100,0,0,True,False,False,
+dbo,sales_trans_d,37,std_issale_inreturn,int,4,10,0,True,False,False,
+dbo,sales_trans_d_del,1,std_id,decimal,9,18,0,False,False,False,
+dbo,sales_trans_d_del,2,sth_id,decimal,9,18,0,False,False,False,
+dbo,sales_trans_d_del,3,itm_id,decimal,9,18,0,False,False,False,
+dbo,sales_trans_d_del,4,c_id,decimal,9,18,0,False,False,False,
+dbo,sales_trans_d_del,5,exp_date,varchar,20,0,0,True,False,False,
+dbo,sales_trans_d_del,6,qnty,float,8,53,0,False,False,False,
+dbo,sales_trans_d_del,7,itm_unit,int,4,10,0,True,False,False,
+dbo,sales_trans_d_del,8,itm_sell,money,8,19,4,False,False,False,
+dbo,sales_trans_d_del,9,itm_cost,money,8,19,4,True,False,False,
+dbo,sales_trans_d_del,10,itm_dis_mon,money,8,19,4,True,False,False,
+dbo,sales_trans_d_del,11,itm_dis_per,float,8,53,0,True,False,False,
+dbo,sales_trans_d_del,12,itm_back,decimal,9,10,2,True,False,False,
+dbo,sales_trans_d_del,13,itm_back_price,money,8,19,4,True,False,False,
+dbo,sales_trans_d_del,14,itm_aver_cost,money,8,19,4,True,False,False,
+dbo,sales_trans_d_del,15,sec_insert_uid,char,10,0,0,True,False,False,
+dbo,sales_trans_d_del,16,sec_insert_date,datetime,8,23,3,True,False,False,
+dbo,sales_trans_d_del,17,sec_update_uid,char,10,0,0,True,False,False,
+dbo,sales_trans_d_del,18,sec_update_date,datetime,8,23,3,True,False,False,
+dbo,sales_trans_d_del,19,itm_nexist,int,4,10,0,True,False,False,
+dbo,sales_trans_d_del,20,std_del_pc_name,varchar,100,0,0,True,False,False,
+dbo,sales_trans_d_del,21,std_itm_origin,int,4,10,0,True,False,False,
+dbo,sales_trans_d_del,22,std_delTime,smalldatetime,4,16,0,True,False,False,(getdate())
+dbo,sales_trans_d_modified_qnty,1,sth_id,decimal,9,18,0,False,False,False,
+dbo,sales_trans_d_modified_qnty,2,itm_id,decimal,9,18,0,False,False,False,
+dbo,sales_trans_d_modified_qnty,3,itm_unit,int,4,10,0,True,False,False,
+dbo,sales_trans_d_modified_qnty,4,itm_unit1_unit2,decimal,9,18,0,True,False,False,
+dbo,sales_trans_d_modified_qnty,5,itm_unit1_unit3,decimal,9,18,0,True,False,False,
+dbo,sales_trans_d_modified_qnty,6,qnty,float,8,53,0,False,False,False,
+dbo,sales_trans_d_modified_qnty,7,itm_back,decimal,9,10,2,True,False,False,
+dbo,sales_trans_d_modified_qnty,8,new,float,8,53,0,True,False,False,
+dbo,sales_trans_d_modified_qnty,9,newprice,decimal,17,38,23,True,False,False,
+dbo,sales_trans_d_modified_qnty,10,itm_sell,money,8,19,4,False,False,False,
+dbo,sales_trans_h,1,sth_id,decimal,9,18,0,False,True,False,
+dbo,sales_trans_h,2,sto_id,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h,3,cust_id,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h,4,bill_typ,int,4,10,0,True,False,False,
+dbo,sales_trans_h,5,no_of_items,int,4,10,0,True,False,False,
+dbo,sales_trans_h,6,no_of_items_exc,int,4,10,0,True,False,False,
+dbo,sales_trans_h,7,total_bill,money,8,19,4,True,False,False,
+dbo,sales_trans_h,8,total_bill_after_disc,money,8,19,4,True,False,False,(0)
+dbo,sales_trans_h,9,total_bill_net,money,8,19,4,True,False,False,(0)
+dbo,sales_trans_h,10,total_bill_exc,money,8,19,4,True,False,False,
+dbo,sales_trans_h,11,total_dis_per,float,8,53,0,True,False,False,
+dbo,sales_trans_h,12,total_des_mon,money,8,19,4,True,False,False,
+dbo,sales_trans_h,13,emp_id,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h,14,sth_notice,varchar,300,0,0,True,False,False,
+dbo,sales_trans_h,15,sth_cash,money,8,19,4,True,False,False,
+dbo,sales_trans_h,16,sth_rest,money,8,19,4,True,False,False,
+dbo,sales_trans_h,17,sth_extra_expenses,money,8,19,4,True,False,False,
+dbo,sales_trans_h,18,sth_flag,char,1,0,0,True,False,False,('C')
+dbo,sales_trans_h,19,fh_id,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h,20,fh_contract_id,decimal,9,18,0,True,False,False,(0)
+dbo,sales_trans_h,21,fh_company_part,money,8,19,4,True,False,False,(0)
+dbo,sales_trans_h,22,fh_medins_rec_name,varchar,100,0,0,True,False,False,
+dbo,sales_trans_h,23,fh_medins_ticket_num,varchar,100,0,0,True,False,False,
+dbo,sales_trans_h,24,fh_medins_ins_num,varchar,100,0,0,True,False,False,
+dbo,sales_trans_h,25,fh_clinic_id,decimal,9,18,0,True,False,False,(0)
+dbo,sales_trans_h,26,fh_clinic_spec_id,decimal,9,18,0,True,False,False,(0)
+dbo,sales_trans_h,27,fh_doc_spec_id,decimal,9,18,0,True,False,False,(0)
+dbo,sales_trans_h,28,sth_back,int,4,10,0,True,False,False,(0)
+dbo,sales_trans_h,29,delivery_date,datetime,8,23,3,True,False,False,
+dbo,sales_trans_h,30,temp_col3,varchar,60,0,0,True,False,False,
+dbo,sales_trans_h,31,temp_col4,varchar,255,0,0,True,False,False,
+dbo,sales_trans_h,32,temp_col5,int,4,10,0,True,False,False,
+dbo,sales_trans_h,33,temp_col6,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h,34,temp_col7,float,8,53,0,True,False,False,
+dbo,sales_trans_h,35,temp_col8,money,8,19,4,True,False,False,
+dbo,sales_trans_h,36,sec_insert_uid,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h,37,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,sales_trans_h,38,sec_update_uid,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h,39,sec_update_date,datetime,8,23,3,True,False,False,
+dbo,sales_trans_h,40,sth_user_save_pend,decimal,9,18,0,True,False,False,(0)
+dbo,sales_trans_h,41,sth_delivery_rest,money,8,19,4,True,False,False,(0)
+dbo,sales_trans_h,42,sth_deliv_closed,bit,1,1,0,True,False,False,(0)
+dbo,sales_trans_h,43,fh_medins_Doc_name,varchar,200,0,0,True,False,False,
+dbo,sales_trans_h,44,sth_pc_name,varchar,150,0,0,True,False,False,
+dbo,sales_trans_h,45,sth_pont,decimal,9,18,2,True,False,False,(0)
+dbo,sales_trans_h,46,sth_pnt_dis,decimal,9,18,2,True,False,False,(0)
+dbo,sales_trans_h,47,sth_return_payment,int,4,10,0,True,False,False,
+dbo,sales_trans_h,48,sth_costProfitPerc,decimal,5,9,7,True,False,False,
+dbo,sales_trans_h,49,sth_dc_closed,smalldatetime,4,16,0,True,False,False,
+dbo,sales_trans_h,50,UUID,varchar,100,0,0,True,False,False,
+dbo,sales_trans_h,51,SubmissionId,varchar,100,0,0,True,False,False,
+dbo,sales_trans_h,52,SendDate,datetime,8,23,3,True,False,False,
+dbo,sales_trans_h,53,sth_extra_expenses_back,money,8,19,4,True,False,False,
+dbo,sales_trans_h,54,TaskID,varchar,100,0,0,True,False,False,
+dbo,sales_trans_h,55,total_tax,decimal,9,18,3,True,False,False,(0)
+dbo,sales_trans_h,56,sth_delivery,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h,57,sth_contract,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h,58,SubmissionIdbill,varchar,100,0,0,True,False,False,
+dbo,sales_trans_h,59,UUIDbill,varchar,100,0,0,True,False,False,
+dbo,sales_trans_h,60,SendDatebill,datetime,8,23,3,True,False,False,
+dbo,sales_trans_h,61,isvalid,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h_del,1,sth_id,decimal,9,18,0,False,False,False,
+dbo,sales_trans_h_del,2,sto_id,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h_del,3,cust_id,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h_del,4,bill_typ,int,4,10,0,True,False,False,
+dbo,sales_trans_h_del,5,no_of_items,int,4,10,0,True,False,False,
+dbo,sales_trans_h_del,6,no_of_items_exc,int,4,10,0,True,False,False,
+dbo,sales_trans_h_del,7,total_bill,money,8,19,4,True,False,False,
+dbo,sales_trans_h_del,8,total_bill_after_disc,money,8,19,4,True,False,False,
+dbo,sales_trans_h_del,9,total_bill_net,money,8,19,4,True,False,False,
+dbo,sales_trans_h_del,10,total_bill_exc,money,8,19,4,True,False,False,
+dbo,sales_trans_h_del,11,total_dis_per,float,8,53,0,True,False,False,
+dbo,sales_trans_h_del,12,total_des_mon,money,8,19,4,True,False,False,
+dbo,sales_trans_h_del,13,sth_extra_expenses,money,8,19,4,True,False,False,
+dbo,sales_trans_h_del,14,fh_contract_id,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h_del,15,fh_company_part,money,8,19,4,True,False,False,
+dbo,sales_trans_h_del,16,sth_back,int,4,10,0,True,False,False,
+dbo,sales_trans_h_del,17,delivery_date,datetime,8,23,3,True,False,False,
+dbo,sales_trans_h_del,18,temp_col4,varchar,255,0,0,True,False,False,
+dbo,sales_trans_h_del,19,temp_col8,money,8,19,4,True,False,False,
+dbo,sales_trans_h_del,20,sec_insert_uid,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h_del,21,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,sales_trans_h_del,22,sec_update_uid,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h_del,23,sec_update_date,datetime,8,23,3,True,False,False,
+dbo,sales_trans_h_del,24,sth_pc_name,varchar,150,0,0,True,False,False,
+dbo,sales_trans_h_del,25,sth_del_pc_name,varchar,100,0,0,True,False,False,
+dbo,sales_trans_h_del,26,sth_delTime,smalldatetime,4,16,0,True,False,False,(getdate())
+dbo,sales_trans_h_del,27,sth_delivery,decimal,9,18,0,True,False,False,
+dbo,sales_trans_h_del,28,sth_contract,decimal,9,18,0,True,False,False,
+dbo,sales_trans_payment,1,stp_sto_id,int,4,10,0,False,False,False,
+dbo,sales_trans_payment,2,stp_sth_id,decimal,9,18,0,False,False,False,
+dbo,sales_trans_payment,3,stp_pt_id,int,4,10,0,False,False,False,
+dbo,sales_trans_payment,4,stp_fcs_id,int,4,10,0,False,False,False,
+dbo,sales_trans_payment,5,stp_value,money,8,19,4,True,False,False,
+dbo,sales_trans_payment,6,stp_version,varchar,100,0,0,True,False,False,
+dbo,sales_trans_payment,7,stp_pc_name,varchar,100,0,0,True,False,False,
+dbo,sales_trans_payment,8,stp_insert_uid,int,4,10,0,True,False,False,
+dbo,sales_trans_payment,9,stp_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,sales_visa_info,1,svi_id,decimal,9,18,0,False,True,False,
+dbo,sales_visa_info,2,sth_id,decimal,9,18,0,False,False,False,
+dbo,sales_visa_info,3,cust_id,decimal,9,18,0,True,False,False,(0)
+dbo,sales_visa_info,4,visa_no,varchar,50,0,0,False,False,False,
+dbo,sales_visa_info,5,exp_date,varchar,20,0,0,True,False,False,
+dbo,sales_visa_info,6,visa_bank_id,decimal,9,18,0,True,False,False,
+dbo,sales_visa_info,7,visa_name,varchar,50,0,0,True,False,False,
+dbo,sales_visa_info,8,visa_value,money,8,19,4,True,False,False,(0)
+dbo,sales_visa_info,9,fh_id,decimal,9,18,0,True,False,False,(0)
+dbo,sales_visa_info,10,get_fees_perc,decimal,9,18,0,True,False,False,(0)
+dbo,sales_visa_info,11,temp_col1,varchar,60,0,0,True,False,False,
+dbo,sales_visa_info,12,sec_insert_uid,decimal,9,18,0,True,False,False,
+dbo,sales_visa_info,13,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,sales_visa_info,14,sec_update_uid,decimal,9,18,0,True,False,False,
+dbo,sales_visa_info,15,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,sales_visa_info,16,visa_return_value,money,8,19,4,True,False,False,(0)
+dbo,Scientific_Groups,1,sg_id,decimal,9,18,0,False,True,False,
+dbo,Scientific_Groups,2,sg_code,varchar,50,0,0,True,False,False,
+dbo,Scientific_Groups,3,sg_name_ar,varchar,50,0,0,True,False,False,
+dbo,Scientific_Groups,4,sg_name_en,varchar,50,0,0,True,False,False,
+dbo,Scientific_Groups,5,sec_insert_uid,varchar,50,0,0,True,False,False,('System')
+dbo,Scientific_Groups,6,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Scientific_Groups,7,sec_update_uid,varchar,50,0,0,True,False,False,('System')
+dbo,Scientific_Groups,8,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Shift_Changes,1,sc_id,decimal,9,18,0,False,True,False,
+dbo,Shift_Changes,2,sc_cashier_id,decimal,9,18,0,True,False,False,
+dbo,Shift_Changes,3,sc_shift_start_time,datetime,8,23,3,True,False,False,
+dbo,Shift_Changes,4,sc_start_cash,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes,5,sc_start_post_pay,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes,6,sc_start_credit,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes,7,sc_curr_cash,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes,8,sc_curr_post_pay,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes,9,sc_curr_credit,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes,10,sc_act_cash,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes,11,sc_act_post_pay,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes,12,sc_act_credit,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes,13,sc_to_employee,decimal,9,18,0,True,False,False,
+dbo,Shift_Changes,14,sc_fcs_id,decimal,9,18,0,True,False,False,
+dbo,Shift_Changes,15,sc_trans_value,money,8,19,4,True,False,False,
+dbo,Shift_Changes,16,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Shift_Changes,17,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Shift_Changes,18,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Shift_Changes,19,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Shift_Changes,20,sc_notes,varchar,150,0,0,True,False,False,
+dbo,Shift_Changes,21,sc_visa_act_count,int,4,10,0,True,False,False,
+dbo,Shift_Changes,22,sc_visa_curr_count,int,4,10,0,True,False,False,
+dbo,Shift_Changes_d,1,scd_sto_id,int,4,10,0,False,False,False,
+dbo,Shift_Changes_d,2,scd_fcs_id,int,4,10,0,False,False,False,
+dbo,Shift_Changes_d,3,scd_sc_id,decimal,9,18,0,False,False,False,
+dbo,Shift_Changes_d,4,scd_start,datetime,8,23,3,True,False,False,
+dbo,Shift_Changes_d,5,scd_end,datetime,8,23,3,True,False,False,
+dbo,Shift_Changes_d,6,scd_d_startBalance,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,7,scd_d_sales,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,8,scd_d_salesfromreturn,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,9,scd_d_purReturn,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,10,scd_d_purReturnGen,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,11,scd_d_visacollect,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,12,scd_d_cashIn,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,13,scd_d_NoticeIn,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,14,scd_c_purchases,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,15,scd_c_salesReturn,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,16,scd_c_salesReturnGen,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,17,scd_c_cashOut,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,18,scd_c_NoticeOut,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,19,scd_o_salesVisa,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,20,scd_o_salesCredit,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,21,scd_o_salesPending,money,8,19,4,True,False,False,(0)
+dbo,Shift_Changes_d,22,scd_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Shift_Changes_d,23,scd_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Stock_Open,1,so_id,decimal,9,18,0,False,True,False,
+dbo,Stock_Open,2,so_code,varchar,50,0,0,True,False,False,
+dbo,Stock_Open,3,so_sto_id,decimal,9,18,0,True,False,False,
+dbo,Stock_Open,4,so_notes,nvarchar,100,0,0,True,False,False,
+dbo,Stock_Open,5,so_num_of_itms,decimal,9,18,0,True,False,False,
+dbo,Stock_Open,6,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Stock_Open,7,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Stock_Open,8,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Stock_Open,9,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Stock_Open,10,so_file_name,varchar,50,0,0,True,False,False,
+dbo,Stock_Open,11,so_file_path,image,16,0,0,True,False,False,
+dbo,Stock_Open,12,so_file_No,decimal,9,18,0,True,False,False,(0)
+dbo,Stock_Open,13,so_file_Code,varchar,50,0,0,True,False,False,
+dbo,Stock_Open,14,so_total_sell,money,8,19,4,True,False,False,
+dbo,Stock_Open,15,so_total_pharm_price,money,8,19,4,True,False,False,
+dbo,Stock_Open,16,so_total_tax,money,8,19,4,True,False,False,
+dbo,Stock_Open_d,1,so_id,decimal,9,18,0,False,False,False,
+dbo,Stock_Open_d,2,itm_id,decimal,9,18,0,False,False,False,
+dbo,Stock_Open_d,3,c_id,decimal,9,18,0,False,False,False,
+dbo,Stock_Open_d,4,itm_qty,decimal,9,18,2,True,False,False,
+dbo,Stock_Open_d,5,itm_expiry_date,datetime,8,23,3,True,False,False,
+dbo,Stock_Open_d,6,pharm_price,money,8,19,4,True,False,False,(0)
+dbo,Stock_Open_d,7,sell_price,money,8,19,4,True,False,False,(0)
+dbo,Stock_Open_d,8,sell_tax,money,8,19,4,True,False,False,(0)
+dbo,Stock_Open_d,9,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Stock_Open_d,10,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Stock_Open_d,11,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Stock_Open_d,12,sec_update_date,datetime,8,23,3,True,False,False,
+dbo,Stock_Open_d,13,sod_ItmTotStock,decimal,9,18,2,True,False,False,
+dbo,Stock_Open_d,14,sod_itm_unit,decimal,9,18,0,True,False,False,
+dbo,Stock_Open_d,15,sod_itm_purchase_unit,decimal,9,18,0,True,False,False,
+dbo,Stock_Open_d,16,sod_itm_unit_factor,decimal,9,18,2,True,False,False,
+dbo,Stock_Open_d,17,sod_itm_unit1_unit2,decimal,9,18,2,True,False,False,
+dbo,Stock_Open_d,18,sod_itm_unit1_unit3,decimal,9,18,2,True,False,False,
+dbo,Stock_Open_d,19,sod_id,int,4,10,0,True,False,False,
+dbo,Store,1,sto_id,decimal,9,18,0,False,True,False,
+dbo,Store,2,sto_code,varchar,20,0,0,False,False,False,
+dbo,Store,3,sto_name_ar,varchar,60,0,0,True,False,False,
+dbo,Store,4,sto_name_en,varchar,60,0,0,True,False,False,
+dbo,Store,5,sto_mgr_id,decimal,9,18,0,True,False,False,
+dbo,Store,6,sto_loc,varchar,100,0,0,True,False,False,
+dbo,Store,7,sto_tel,varchar,50,0,0,True,False,False,
+dbo,Store,8,activated,char,1,0,0,True,False,False,
+dbo,Store,9,sto_sec,char,1,0,0,True,False,False,
+dbo,Store,10,sto_password,binary,50,0,0,True,False,False,
+dbo,Store,11,sto_replicate,int,4,10,0,True,False,False,(0)
+dbo,Store,12,sto_last_replicate,datetime,8,23,3,True,False,False,(getdate())
+dbo,Store,13,sto_ip1,varchar,50,0,0,True,False,False,
+dbo,Store,14,sto_ip2,varchar,50,0,0,True,False,False,
+dbo,Store,15,sto_ip3,varchar,50,0,0,True,False,False,
+dbo,Store,16,sto_ip4,varchar,25,0,0,True,False,False,
+dbo,Store,17,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Store,18,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Store,19,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Store,20,sec_update_date,datetime,8,23,3,True,False,False,
+dbo,Store,21,sto_sth_id,decimal,9,18,0,True,False,False,(0)
+dbo,Store,22,sto_pth_id,decimal,9,18,0,True,False,False,(0)
+dbo,Store,23,sto_ibh_id,decimal,9,18,0,True,False,False,(0)
+dbo,Store,24,sto_rsales_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Store,25,sto_rpur_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Store,26,sto_main_branch,int,4,10,0,True,False,False,(0)
+dbo,Store,27,sto_rf_notices_id,decimal,9,18,0,True,False,False,(0)
+dbo,Store,28,sto_rf_notices_causes_id,decimal,9,18,0,True,False,False,(5)
+dbo,Store,29,sto_last_rep_id,decimal,9,18,0,True,False,False,(0)
+dbo,Store,30,sto_last_replicate2,float,8,53,0,True,False,False,"(convert(float,getdate()))"
+dbo,Store,31,sto_shift_chng_id,decimal,9,18,0,True,False,False,(0)
+dbo,Store,32,sto_toh_id,decimal,9,18,0,True,False,False,(0)
+dbo,Store,33,sto_acc_id,decimal,9,18,0,True,False,False,
+dbo,Store,34,sto_fah_id,decimal,9,18,0,True,False,False,(0)
+dbo,Store,35,sto_ShortageDaysNo,int,4,10,0,True,False,False,(30)
+dbo,Store,36,sto_shift_chng_d_id,int,4,10,0,True,False,False,(0)
+dbo,Store,37,sto_last_stock_check,datetime,8,23,3,True,False,False,
+dbo,Store,38,sto_last_send,datetime,8,23,3,True,False,False,
+dbo,Store,39,sto_last_receive,datetime,8,23,3,True,False,False,
+dbo,Store,40,sto_last_bills_repl,datetime,8,23,3,True,False,False,
+dbo,Store,41,sto_parent,smallint,2,5,0,True,False,False,
+dbo,Store,42,sto_gln_code,varchar,20,0,0,True,False,False,
+dbo,Store_Trans,1,st_id,decimal,9,18,0,False,True,False,
+dbo,Store_Trans,2,st_from_store,decimal,9,18,0,True,False,False,
+dbo,Store_Trans,3,st_to_store,decimal,9,18,0,True,False,False,
+dbo,Store_Trans,4,st_itm_id,decimal,9,18,0,True,False,False,
+dbo,Store_Trans,5,st_c_id,decimal,9,18,0,True,False,False,
+dbo,Store_Trans,6,st_itm_quantity,decimal,9,18,2,True,False,False,(0)
+dbo,Store_Trans,7,st_itm_expiry,datetime,8,23,3,True,False,False,
+dbo,Store_Trans,8,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Store_Trans,9,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Store_Trans,10,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Store_Trans,11,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Store_Trans,12,stnh_id,decimal,9,18,0,True,False,False,(0)
+dbo,Store_Trans,13,st_itm_sell,money,8,19,4,True,False,False,(0)
+dbo,Store_Trans,14,st_itm_cost,money,8,19,4,True,False,False,(0)
+dbo,Store_Trans,15,st_itm_received_qty,decimal,9,18,2,True,False,False,(0)
+dbo,Store_Trans,16,st_itm_unit,int,4,10,0,True,False,False,(3)
+dbo,Store_Trans,17,st_from_stk,decimal,9,18,2,True,False,False,
+dbo,Store_Trans,18,st_itm_pharm_price,money,8,19,4,True,False,False,(0)
+dbo,Store_Trans,19,st_itm_tax,money,8,19,4,True,False,False,(0)
+dbo,Store_Trans,20,st_requested_qty,decimal,9,18,2,True,False,False,(0)
+dbo,Store_Trans,21,st_f_itm_purchase_unit,int,4,10,0,True,False,False,
+dbo,Store_Trans,22,st_f_itm_unit1_unit2,int,4,10,0,True,False,False,
+dbo,Store_Trans,23,st_f_itm_unit1_unit3,int,4,10,0,True,False,False,
+dbo,Store_Trans,24,st_t_itm_purchase_unit,int,4,10,0,True,False,False,
+dbo,Store_Trans,25,st_t_itm_unit1_unit2,int,4,10,0,True,False,False,
+dbo,Store_Trans,26,st_t_itm_unit1_unit3,int,4,10,0,True,False,False,
+dbo,Store_Trans,27,st_t_itm_stock,decimal,9,18,2,True,False,False,
+dbo,Store_Trans,28,st_batch_no,varchar,15,0,0,True,False,False,
+dbo,Store_Trans,29,st_serial_number,varchar,100,0,0,True,False,False,
+dbo,Store_Trans_h,1,stnh_id,decimal,9,18,0,False,True,False,
+dbo,Store_Trans_h,2,stnh_f_Sto_id,decimal,9,18,0,False,False,False,
+dbo,Store_Trans_h,3,stnh_t_Sto_id,decimal,9,18,0,False,False,False,
+dbo,Store_Trans_h,4,stnh_tot_sell_value,money,8,19,4,True,False,False,
+dbo,Store_Trans_h,5,stnh_tot_cost_value,money,8,19,4,True,False,False,
+dbo,Store_Trans_h,6,stnh_no_items,int,4,10,0,True,False,False,
+dbo,Store_Trans_h,7,stnh_notes,varchar,200,0,0,True,False,False,
+dbo,Store_Trans_h,8,stnh_flag,char,1,0,0,True,False,False,('S')
+dbo,Store_Trans_h,9,stnh_avg_cost,int,4,10,0,True,False,False,(0)
+dbo,Store_Trans_h,10,sec_insert_uid,decimal,9,18,0,False,False,False,
+dbo,Store_Trans_h,11,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Store_Trans_h,12,sec_update_uid,decimal,9,18,0,True,False,False,
+dbo,Store_Trans_h,13,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Store_Trans_h,14,stnh_toh_id,decimal,9,18,0,True,False,False,(0)
+dbo,Store_Trans_h,15,stnh_pend_affect_stk,int,4,10,0,True,False,False,(0)
+dbo,Store_Trans_h,16,stnh_delivery_man,decimal,9,18,0,True,False,False,
+dbo,sys_params,1,sp_section,varchar,50,0,0,False,False,False,
+dbo,sys_params,2,sp_name,varchar,50,0,0,False,False,False,
+dbo,sys_params,3,sp_value,varchar,300,0,0,True,False,False,
+dbo,sys_params,4,sp_desc,nvarchar,600,0,0,False,False,False,
+dbo,sys_params,5,sp_def_value,varchar,300,0,0,True,False,False,
+dbo,sys_params,6,sp_enabled,bit,1,1,0,True,False,False,(0)
+dbo,sys_params,7,sp_control,varchar,100,0,0,True,False,False,
+dbo,sys_params,8,sp_create_date,smalldatetime,4,16,0,True,False,False,(getdate())
+dbo,sys_params,9,sp_update_uid,int,4,10,0,True,False,False,
+dbo,sys_params,10,sp_update_time,datetime,8,23,3,True,False,False,
+dbo,Sys_setting,1,barcode_name,varchar,50,0,0,True,False,False,
+dbo,Sys_setting,2,barcode_tel,varchar,50,0,0,True,False,False,
+dbo,Sys_setting,3,barcode_tel_prefix,varchar,50,0,0,True,False,False,
+dbo,Sys_setting,4,barcode_currency,varchar,50,0,0,True,False,False,
+dbo,Sys_setting,5,barcode_itm_name_lang,char,1,0,0,True,False,False,(0)
+dbo,Sys_setting,6,rec_name,varchar,50,0,0,True,False,False,
+dbo,Sys_setting,7,rec_tel,varchar,50,0,0,True,False,False,
+dbo,Sys_setting,8,rec_footer,varchar,210,0,0,True,False,False,
+dbo,Sys_setting,9,rec_header,varchar,100,0,0,True,False,False,
+dbo,Sys_setting,10,rec_loc,varchar,100,0,0,True,False,False,
+dbo,Sys_setting,11,com_name,varchar,50,0,0,True,False,False,
+dbo,Sys_setting,12,rec_print,int,4,10,0,True,False,False,(1)
+dbo,Sys_setting,13,ret_days_No,int,4,10,0,True,False,False,(2)
+dbo,Sys_setting,14,max_no_in_sql_stmt,int,4,10,0,True,False,False,(999)
+dbo,Sys_setting,15,auto_refresh_pending_bill,int,4,10,0,True,False,False,(10)
+dbo,Sys_setting,16,x1,datetime,8,23,3,True,False,False,(getdate())
+dbo,Sys_setting,17,x2,datetime,8,23,3,True,False,False,(getdate())
+dbo,Sys_setting,18,edit_ven_credit,int,4,10,0,True,False,False,(0)
+dbo,Sys_setting,19,edit_cust_credit,int,4,10,0,True,False,False,(0)
+dbo,Sys_setting,20,return_freeze,int,4,10,0,True,False,False,(0)
+dbo,Sys_setting,21,rec_print_logo,int,4,10,0,True,False,False,(0)
+dbo,Sys_setting,22,rec_logo,image,16,0,0,True,False,False,
+dbo,Sys_setting,23,rec_min_value,decimal,9,18,2,True,False,False,(0)
+dbo,Sys_setting,24,bnk_days_no,int,4,10,0,True,False,False,(0)
+dbo,Sys_setting,25,rpt_days_no,int,4,10,0,True,False,False,(0)
+dbo,Sys_setting,26,shortage_days_no,int,4,10,0,True,False,False,(0)
+dbo,Sys_setting,27,type_password,binary,50,0,0,True,False,False,
+dbo,Sys_setting,28,has_replication,int,4,10,0,True,False,False,(0)
+dbo,Sys_setting,29,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Sys_setting,30,sec_insert_date,datetime,8,23,3,True,False,False,
+dbo,Sys_setting,31,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Sys_setting,32,sec_update_date,datetime,8,23,3,True,False,False,
+dbo,Sys_setting,33,rec_group_items,int,4,10,0,True,False,False,(0)
+dbo,Sys_setting,34,shift_change_warn,int,4,10,0,True,False,False,(1)
+dbo,Sys_setting,35,stock_avg_cost,int,4,10,0,True,False,False,(0)
+dbo,Sys_setting,36,last_maintain_dt,datetime,8,23,3,True,False,False,
+dbo,Sys_setting,37,stock_avg_cost_all_internal,int,4,10,0,True,False,False,(1)
+dbo,Sys_setting,38,pur_extra_disc_update_stock,int,4,10,0,True,False,False,(1)
+dbo,Sys_setting,39,prevent_expired_sales,int,4,10,0,True,False,False,(1)
+dbo,Sys_setting,40,LastScriptId,int,4,10,0,True,False,False,
+dbo,Sys_setting,41,last_month_close_dt,datetime,8,23,3,True,False,False,
+dbo,Sys_setting,42,extra_chk,int,4,10,0,True,False,False,(0)
+dbo,Sys_setting,43,fin_cost_center,int,4,10,0,True,False,False,(0)
+dbo,Sys_setting,44,rec_name_2,varchar,50,0,0,True,False,False,
+dbo,Sys_setting,45,sys_def_delivery_fees,decimal,5,5,2,True,False,False,
+dbo,Sys_setting,46,cont_ret_days,int,4,10,0,True,False,False,
+dbo,Sys_setting,47,UpdatedDatabase,decimal,9,18,0,True,False,False,
+dbo,Sys_setting,48,NeedPackage,decimal,9,18,0,True,False,False,
+dbo,Sys_setting,49,Latestversion,varchar,255,0,0,True,False,False,
+dbo,Sys_setting,50,store_trans_report_message,varchar,8000,0,0,True,False,False,
+dbo,Units,1,u_id,decimal,9,18,0,False,True,False,
+dbo,Units,2,u_code,varchar,10,0,0,True,False,False,
+dbo,Units,3,u_name_ar,varchar,50,0,0,True,False,False,
+dbo,Units,4,u_name_en,varchar,50,0,0,True,False,False,
+dbo,Units,5,sec_insert_uid,varchar,50,0,0,True,False,False,('System')
+dbo,Units,6,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Units,7,sec_update_uid,varchar,50,0,0,True,False,False,('System')
+dbo,Units,8,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Usage_Causes,1,uc_id,decimal,9,18,0,False,True,False,
+dbo,Usage_Causes,2,uc_code,varchar,10,0,0,True,False,False,
+dbo,Usage_Causes,3,uc_name_ar,varchar,50,0,0,True,False,False,
+dbo,Usage_Causes,4,uc_name_en,varchar,50,0,0,True,False,False,
+dbo,Usage_Causes,5,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Usage_Causes,6,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Usage_Causes,7,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Usage_Causes,8,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Users,1,usr_e_id,decimal,9,18,0,False,False,False,
+dbo,Users,2,usr_name,varchar,20,0,0,True,False,False,
+dbo,Users,3,usr_password,varchar,20,0,0,True,False,False,
+dbo,Users,4,usr_active,char,1,0,0,True,False,False,(1)
+dbo,Users,5,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Users,6,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Users,7,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Users,8,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Vendor,1,ven_id,decimal,9,18,0,False,True,False,
+dbo,Vendor,2,ven_code,varchar,20,0,0,True,False,False,
+dbo,Vendor,3,ven_name_ar,varchar,50,0,0,True,False,False,
+dbo,Vendor,4,ven_name_en,varchar,60,0,0,True,False,False,
+dbo,Vendor,5,ven_tel,varchar,20,0,0,True,False,False,
+dbo,Vendor,6,ven_address,varchar,100,0,0,True,False,False,
+dbo,Vendor,7,ven_mgr_name,varchar,60,0,0,True,False,False,
+dbo,Vendor,8,ven_b2b_name,varchar,60,0,0,True,False,False,
+dbo,Vendor,9,ven_b2b_serial,decimal,9,18,0,True,False,False,
+dbo,Vendor,10,ven_pharm_code,varchar,50,0,0,True,False,False,
+dbo,Vendor,11,ven_usr_code,varchar,20,0,0,True,False,False,
+dbo,Vendor,12,ven_max_credit,money,8,19,4,True,False,False,(0)
+dbo,Vendor,13,ven_current_credit,money,8,19,4,True,False,False,(0)
+dbo,Vendor,14,ven_b2b,int,4,10,0,True,False,False,(0)
+dbo,Vendor,15,ven_b2b_notes,varchar,100,0,0,True,False,False,
+dbo,Vendor,16,ven_cash_disc,decimal,9,18,0,True,False,False,(0)
+dbo,Vendor,17,ven_return_interval,int,4,10,0,True,False,False,
+dbo,Vendor,18,ven_active,char,1,0,0,True,False,False,('1')
+dbo,Vendor,19,ven_min_expire,int,4,10,0,True,False,False,(0)
+dbo,Vendor,20,ven_cust_id,decimal,9,18,0,True,False,False,(0)
+dbo,Vendor,21,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Vendor,22,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Vendor,23,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Vendor,24,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Vendor,25,ven_b2b_adv,text,16,0,0,True,False,False,
+dbo,Vendor,26,ven_b2b_adv2,image,16,0,0,True,False,False,
+dbo,Vendor,27,ven_start_credit,money,8,19,4,True,False,False,(0)
+dbo,Vendor,28,ven_start_debit,money,8,19,4,True,False,False,(0)
+dbo,Vendor,29,ven_source_tax,decimal,9,18,2,True,False,False,(0)
+dbo,Vendor,30,ven_parent_ven_id,decimal,5,6,0,True,False,False,
+dbo,Vendor,31,ven_max_warning,smallint,2,5,0,True,False,False,(0)
+dbo,Vendor,32,ven_gln_code,varchar,20,0,0,True,False,False,
+dbo,vendor_credit_chng,1,vc_id,decimal,9,18,0,False,True,False,
+dbo,vendor_credit_chng,2,vc_cust_id,decimal,9,18,0,True,False,False,
+dbo,vendor_credit_chng,3,vc_old_credit,money,8,19,4,True,False,False,
+dbo,vendor_credit_chng,4,vc_new_credit,money,8,19,4,True,False,False,
+dbo,vendor_credit_chng,5,vc_prog_name,varchar,200,0,0,True,False,False,
+dbo,vendor_credit_chng,6,vc_pc_name,varchar,200,0,0,True,False,False,
+dbo,vendor_credit_chng,7,vc_operation,varchar,50,0,0,True,False,False,
+dbo,vendor_credit_chng,8,vc_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Vendor_Extn,1,ve_id,decimal,9,18,0,False,True,False,
+dbo,Vendor_Extn,2,ve_ven_id,decimal,9,18,0,False,False,False,
+dbo,Vendor_Extn,3,ve_tel,varchar,50,0,0,True,False,False,
+dbo,Vendor_Extn,4,ve_address,varchar,50,0,0,True,False,False,
+dbo,Vendor_Extn,5,ve_contact_name,varchar,50,0,0,True,False,False,
+dbo,Vendor_Extn,6,sec_insert_uid,varchar,50,0,0,True,False,False,
+dbo,Vendor_Extn,7,sec_insert_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,Vendor_Extn,8,sec_update_uid,varchar,50,0,0,True,False,False,
+dbo,Vendor_Extn,9,sec_update_date,datetime,8,23,3,True,False,False,(getdate())
+dbo,watch_qty_chng,1,id,decimal,9,18,0,False,True,False,
+dbo,watch_qty_chng,2,c_id,decimal,9,18,0,True,False,False,
+dbo,watch_qty_chng,3,itm_id,decimal,9,18,0,True,False,False,
+dbo,watch_qty_chng,4,sto_id,decimal,9,18,0,True,False,False,
+dbo,watch_qty_chng,5,old_qty,decimal,9,18,2,True,False,False,
+dbo,watch_qty_chng,6,new_qty,decimal,9,18,2,True,False,False,
+dbo,watch_qty_chng,7,prog_nm,varchar,200,0,0,True,False,False,
+dbo,watch_qty_chng,8,pc_nm,varchar,200,0,0,True,False,False,
+dbo,watch_qty_chng,9,oper,varchar,50,0,0,True,False,False,
+dbo,watch_qty_chng,10,itm_expiry_date,datetime,8,23,3,True,False,False,
+dbo,watch_qty_chng,11,insert_dt,datetime,8,23,3,True,False,False,(getdate())
+
+File: Genius_DNA_Extraction/203- primary_keys.csv
+---
+schema_name,table_name,pk_name,column_name,position
+dbo,Bank,PK_Bank,bnk_id,1
+dbo,Company,PK_company,com_id,1
+dbo,Customer,PK_Customer,cust_id,1
+dbo,customer_credit_chng,PK__customer_credit___3FA65AF7,cc_id,1
+dbo,Customer_Delivery,PK_Customer_Delivery,cd_cust_id,1
+dbo,Customer_Delivery,PK_Customer_Delivery,cd_id,2
+dbo,Customer_Type,PK_Customer_Types,ct_id,1
+dbo,Customer_Visa,PK_Customer_Visa,cv_cust_id,1
+dbo,Customer_Visa,PK_Customer_Visa,cv_id,2
+dbo,destroy_causes,PK_destroy_causes,dc_id,1
+dbo,Emp_Salary,PK_Emp_Salary,es_id,1
+dbo,Emp_Stores,PK__Emp_Stores__4A23E96A,es_e_id,1
+dbo,Emp_Stores,PK__Emp_Stores__4A23E96A,es_sto_id,2
+dbo,Emp_Work_Shifts,PK_Emp_Work_Shifts,ews_id,1
+dbo,Employee,PK_Employee,e_id,1
+dbo,F_Account_Chart,PK_Account_Chart,ac_id,1
+dbo,F_Account_Settings,PK__F_Account_Settin__6F357288,acs_id,1
+dbo,F_Auto_Doc_d,PK__F_Auto_Doc_d__14BBFCF2,fad_id,1
+dbo,F_Auto_Doc_h,PK__F_Auto_Doc_h__188C8DD6,fah_id,1
+dbo,F_Cash_Store,PK_F_Cach_Store,fcs_id,1
+dbo,F_Notices,PK_F_Notices,fn_id,1
+dbo,F_Notices_Causes,PK_F_Notices_Causes,fnc_id,1
+dbo,F_Papers,PK_F_Papers,fp_id,1
+dbo,F_Transaction_Header,PK_F_Transaction_Header,fh_id,1
+dbo,F_Transaction_Header_Ext,PK_F_Transaction_Header_Ext,fhe_id,1
+dbo,Groups,PK_Groups,g_id,1
+dbo,Inventory_d,PK__Inventory_d__7C8F6DA6,invd_id,1
+dbo,Inventory_d,PK__Inventory_d__7C8F6DA6,invd_inv_id,2
+dbo,Inventory_h,PK__Inventory_h__015422C3,inv_id,1
+dbo,Item_Alternates,PK_Item_Alternates,itm_id,1
+dbo,Item_Alternates,PK_Item_Alternates,alt_itm_id,2
+dbo,Item_back_d,PK_Item_back_d,ibd_id,1
+dbo,Item_back_h,PK_Item_back_h,ibh_id,1
+dbo,Item_Catalog,PK_Item_Catalog,itm_id,1
+dbo,Item_Changes,PK__Item_Changes__0BD1B136,ich_id,1
+dbo,Item_Class,PK_Item_Class,stock_id,1
+dbo,Item_Class,PK_Item_Class,itm_id,2
+dbo,Item_Class,PK_Item_Class,c_id,3
+dbo,Item_Class_Store,PK_Item_Class_Store,c_id,1
+dbo,Item_Class_Store,PK_Item_Class_Store,itm_id,2
+dbo,Item_Class_Store,PK_Item_Class_Store,sto_id,3
+dbo,Item_Expire_Change,PK__Item_Expire_Chan__170E59B8,iec_id,1
+dbo,Item_Formats,PK_Item_Formats,itf_id,1
+dbo,Item_Objects,PK__Item_Objects__0FA2421A,io_id,1
+dbo,Item_Origins,PK__Item_Ori__2792ABF247FE7958,io_id,1
+dbo,Item_Quantity_Changes,PK_Item_Quantity_Changes,iqc_id,1
+dbo,Item_Usage_Causes,PK_Item_Usage_Causes,iuc_itm_id,1
+dbo,Item_Usage_Causes,PK_Item_Usage_Causes,iuc_uc_id,2
+dbo,item_usage_manner,PK_item_usage_manner,ium_id,1
+dbo,Item_Vendor,PK_Item_Vendor,itm_ven_id,1
+dbo,Item_Vendor,PK_Item_Vendor,itm_id,2
+dbo,Item_Vendor,PK_Item_Vendor,ven_id,3
+dbo,Item_Vendor_history,PK_Item_Vendor_histo,itm_ven_histo_id,1
+dbo,Jobs,PK_jobs,j_id,1
+dbo,log_users,PK__log_users__45C948A1,lg_id,1
+dbo,Other_Expenses,PK_Other_Expenses,oe_id,1
+dbo,Ph_info,PK_Ph_info,ph_id,1
+dbo,pur_trans_d,PK_pur_trans_d,ptd_id,1
+dbo,pur_trans_d,PK_pur_trans_d,pth_id,2
+dbo,pur_trans_h,PK_pur_trans_h,pth_id,1
+dbo,Qualifications,PK_Qualifications,q_id,1
+dbo,s_sto,PK_s_sto,ss_id,1
+dbo,sales_return,PK_Sell_Return,sr_id,1
+dbo,sales_return_payment,PK_sales_return_payment,srp_sto_id,1
+dbo,sales_return_payment,PK_sales_return_payment,srp_sr_id,2
+dbo,sales_return_payment,PK_sales_return_payment,srp_pt_id,3
+dbo,sales_trans_d,PK_sales_trans_d,std_id,1
+dbo,sales_trans_d,PK_sales_trans_d,sth_id,2
+dbo,sales_trans_h,PK_sales_trans_h,sth_id,1
+dbo,sales_trans_h_del,PK__sales_trans_h_de__0A7378A9,sth_id,1
+dbo,sales_trans_payment,PK_sales_trans_payment,stp_sto_id,1
+dbo,sales_trans_payment,PK_sales_trans_payment,stp_sth_id,2
+dbo,sales_trans_payment,PK_sales_trans_payment,stp_pt_id,3
+dbo,sales_visa_info,PK_sales_visa_info,svi_id,1
+dbo,sales_visa_info,PK_sales_visa_info,sth_id,2
+dbo,Scientific_Groups,PK_Scientific_Groups,sg_id,1
+dbo,Shift_Changes,PK_Shift_Changes,sc_id,1
+dbo,Shift_Changes_d,PK_Shift_Changes_d,scd_sto_id,1
+dbo,Shift_Changes_d,PK_Shift_Changes_d,scd_fcs_id,2
+dbo,Shift_Changes_d,PK_Shift_Changes_d,scd_sc_id,3
+dbo,Stock_Open,PK__Stock_Open__5FBE24CE,so_id,1
+dbo,Stock_Open_d,PK__Stock_Open_d__4F52B2DB,so_id,1
+dbo,Stock_Open_d,PK__Stock_Open_d__4F52B2DB,c_id,2
+dbo,Stock_Open_d,PK__Stock_Open_d__4F52B2DB,itm_id,3
+dbo,Store,PK_Store,sto_id,1
+dbo,Store_Trans,PK_Items_Transferes,st_id,1
+dbo,Store_Trans_h,PK__Store_Trans_h__797DF6D1,stnh_id,1
+dbo,Store_Trans_h,PK__Store_Trans_h__797DF6D1,stnh_f_Sto_id,2
+dbo,sys_params,PK_sys_params,sp_section,1
+dbo,sys_params,PK_sys_params,sp_name,2
+dbo,Units,PK_Units,u_id,1
+dbo,Usage_Causes,PK_Usage_Causes,uc_id,1
+dbo,Users,PK_Users,usr_e_id,1
+dbo,Vendor,PK_Vendor,ven_id,1
+dbo,vendor_credit_chng,PK__vendor_credit_ch__4376EBDB,vc_id,1
+dbo,Vendor_Extn,PK_Vendor_Extn,ve_id,1
+dbo,Vendor_Extn,PK_Vendor_Extn,ve_ven_id,2
+
+File: Genius_DNA_Extraction/302- all_views_definitions.sql
+---
+-- ============================================================
+-- GENIUS DATABASE: ALL VIEWS DEFINITIONS
+-- ============================================================
+
+-- VIEW: [dbo].[Customer_EInvoice]
+-- Modified: 2026-10-09 21:46:52.753000
+create view [dbo].[Customer_EInvoice] as
+select c.cust_parent as 'CustId',cp.cust_name_ar  ,h.sec_insert_date AS 'TransDate' 
+, cast(  sum(case when isnull(fh_contract_id,0)=0 then 	 (( (qnty*itm_sell) * ( (100-itm_dis_per)/100))-itm_dis_mon) * ((100-total_dis_per)/100) 	else  	   	 		case when (qnty*itm_sell)>cc_max_bill_value  			then fh_company_part/no_of_items 		else (qnty*itm_sell)*( (100-itm_dis_per)/100)  			- (  (qnty*itm_sell)*(cc_pay_perc/100) ) 			end 	end 	) as decimal(18,3)) [TransValue] 
+FROM sales_trans_d d  	
+JOIN sales_trans_h h ON h.sth_id=d.sth_id  
+	JOIN Customer c on c.cust_id=h.cust_id 
+	Join Customer cp on c.cust_parent=cp.cust_id
+		Left JOIN Customer_Contracts cc ON cc.cc_id=h.fh_contract_id 
+		 Where sth_flag='C' AND c.cust_parent>0
+		 
+		 
+		  group by cp.cust_name_ar,c.cust_parent,h.sec_insert_date
+GO
+
+----------------------------------------------------------------------
+
+-- VIEW: [dbo].[v_CustomerOpen]
+-- Modified: 2026-10-09 21:46:52.753000
+create view v_CustomerOpen as
+select cust_id from sales_trans_h 
+union all select cust_id  from sales_trans_h where cust_id in (select cust_id from customer where cust_parent=cust_id) 
+union all select cust_id from pur_trans_h 
+Union all select fh_from_id as cust_id from F_Transaction_Header where fh_from_type=1 
+Union all select fh_to_id as cust_id from F_Transaction_Header where fh_to_type=1 
+union all select fn_who_id as cust_id from F_Notices where fn_who_type=2
+GO
+
+----------------------------------------------------------------------
+
+-- VIEW: [dbo].[v_CustTrans]
+-- Modified: 2026-10-09 21:46:52.770000
+CREATE view [dbo].[v_CustTrans]   AS  
+SELECT 0 Tr,cust_id as CustId ,0 as TransId,sec_insert_date AS TransDate,    cast(isnull(cust_start_debit,0) - isnull(cust_start_credit,0) as decimal(18,3)) [TransValue]   , 'رصيد إفتتاحى' TransType , '' TransNotes , null UserId , 0 TransSubType FROM Customer
+union all   select 1 Tr,h.cust_id as 'CustId' ,h.sth_id as 'BillID' ,h.sec_insert_date AS 'TransDate' , cast(  sum(case when isnull(fh_contract_id,0)=0 then 	 (( (qnty*itm_sell) * ( (100-itm_dis_per)/100))-itm_dis_mon) * ((100-total_dis_per)/100) 	else  		case when (qnty*itm_sell)>cc_max_bill_value  			then (cc_max_bill_value*(cc_pay_perc/100))+((qnty*itm_sell)-cc_max_bill_value)  		else (qnty*itm_sell)*(cc_pay_perc/100)  			end 	end 	) +isnull((select isnull(sth_extra_expenses,0)-isnull(total_des_mon,0) From sales_trans_h h2 Where h2.sth_id=h.sth_id and h2.bill_typ<>5),0) as decimal(18,3)) [TransValue] , 'بيع' TransType  ,sth_notice TransNotes , h.sec_insert_uid UserId ,h.bill_typ TransSubType FROM sales_trans_d d  	JOIN sales_trans_h h ON h.sth_id=d.sth_id  	JOIN Customer c on c.cust_id=h.cust_id 	Left JOIN Customer_Contracts cc ON cc.cc_id=h.fh_contract_id WHERE sth_flag='C'  group by h.cust_id, h.sth_Id,h.sec_insert_date, sth_notice, h.sec_insert_uid,bill_typ 
+UNION ALL  select 2 Tr,h.cust_id as 'CustId' ,h.sth_id as 'BillID' ,d.sec_update_date AS 'TransDate' ,-1* cast(  sum(case when isnull(fh_contract_id,0)=0 then 	 (( (itm_back * itm_back_price) * ( (100-itm_dis_per)/100))-itm_dis_mon) * ((100-total_dis_per)/100) 	else  	     (itm_back * itm_back_price)*(cc_pay_perc/100)  	end 	) as decimal(18,3)) [TransValue] , 'مرتجع بيع' TransType  , sth_notice TransNotes , d.sec_update_uid UserId ,h.bill_typ TransSubType FROM sales_trans_d d  	JOIN sales_trans_h h ON h.sth_id=d.sth_id  	JOIN Customer c on c.cust_id=h.cust_id 	Left JOIN Customer_Contracts cc ON cc.cc_id=h.fh_contract_id  Where sth_flag='C' group by h.cust_id, h.sth_Id, d.sec_update_uid , sth_notice, d.sec_update_date,bill_typ having sum(itm_back * itm_back_price)>0 
+union all    SELECT 3 Tr,cust_id as CustId ,h.pth_id  ,h.sec_insert_date as transdate ,cast(-1* total_bill as decimal(18,3)) [TransValue]  ,'مرتجع بيع عام' TransType , cast(pth_notice as varchar(300)) TransNotes , h.sec_insert_uid UserId ,0 TransSubType  FROM pur_trans_h h    WHERE pth_sell_back=1  AND isnull(h.cust_id,0)>0 
+UNION ALL  select 1 Tr,c.cust_parent as 'CustId' ,h.sth_id as 'BillID' ,h.sec_insert_date AS 'TransDate' , cast(  sum(case when isnull(fh_contract_id,0)=0 then 	 (( (qnty*itm_sell) * ( (100-itm_dis_per)/100))-itm_dis_mon) * ((100-total_dis_per)/100) 	else  	   	 		case when (qnty*itm_sell)>cc_max_bill_value  			then fh_company_part/no_of_items 		else (qnty*itm_sell)*( (100-itm_dis_per)/100)  			- (  (qnty*itm_sell)*(cc_pay_perc/100) ) 			end 	end 	) as decimal(18,3)) [TransValue] , 'بيع'  , sth_notice TransNotes , h.sec_insert_uid UserId ,bill_typ TransSubType FROM sales_trans_d d  	JOIN sales_trans_h h ON h.sth_id=d.sth_id  	JOIN Customer c on c.cust_id=h.cust_id 	Left JOIN Customer_Contracts cc ON cc.cc_id=h.fh_contract_id  Where sth_flag='C' AND cust_parent>0 group by c.cust_parent, h.sth_Id,h.sec_insert_date, sth_notice, h.sec_insert_uid,bill_typ 
+UNION ALL  select 2 Tr,c.cust_parent as 'CustId' ,h.sth_id as 'BillID' ,d.sec_update_date AS 'TransDate' ,-1* cast(  sum(case when isnull(fh_contract_id,0)=0 then 	 (( (itm_back * itm_back_price) * ( (100-itm_dis_per)/100))-itm_dis_mon) * ((100-total_dis_per)/100) 	else  	   	 (itm_back * itm_back_price)*( (100-itm_dis_per)/100)  			- (  (itm_back * itm_back_price)*(cc_pay_perc/100) ) 	end 	) as decimal(18,3)) [TransValue] , 'مرتجع بيع'  , sth_notice TransNotes , h.sec_insert_uid UserId ,bill_typ TransSubType FROM sales_trans_d d  	JOIN sales_trans_h h ON h.sth_id=d.sth_id  	JOIN Customer c on c.cust_id=h.cust_id 	Left JOIN Customer_Contracts cc ON cc.cc_id=h.fh_contract_id  Where sth_flag='C' AND cust_parent>0 group by c.cust_parent, h.sth_Id,d.sec_update_date, sth_notice, h.sec_insert_uid,bill_typ having sum (itm_back * itm_back_price)>0 
+union all   select 4 Tr,fh_from_id as CustId  ,fh_id BillID ,sec_insert_date as TransDate, -1*fh_value TransValue , 'توريد نقديه' TransType   , fh_notes TransNotes , h.sec_insert_uid UserId ,0 TransSubType from f_transaction_header h  where fh_from_type=1 and fh_trans_type=1  
+union all   select 5 Tr,fh_to_id as CustId ,fh_id as BillID , sec_insert_date as billdate,fh_value TransValue ,'صرف نقديه' TransType   ,fh_notes TransNotes ,h.sec_insert_uid UserId ,0 TransSubType FROM f_transaction_header h where fh_to_type=1 and fh_trans_type=1   
+union all   select 6 Tr,fh_from_id CustId,h.fh_id BillID,h.sec_insert_date transdate   ,-1*fh_value TransValue, 'استلام ورقه مالية' TransType   ,fh_notes TransNotes ,h.sec_insert_uid UserId ,0 TransSubType FROM f_transaction_header h  join f_transaction_header_ext d on d.fh_id=h.fh_id where fh_from_type=1 and fh_trans_type=2 and fhe_start=0 
+union all   select 7 Tr,fh_from_id as CustId ,h.fh_id AS BillID, d.sec_update_date as transdate    ,fh_value TransValue , 'الغاء ورقه ماليه مستلمه' TransType   ,fh_notes TransNotes ,h.sec_insert_uid UserId ,0 TransSubType  from f_transaction_header h join f_transaction_header_ext d on d.fh_id=h.fh_id    where fh_from_type=1 and fh_trans_type=2 and fhe_paper_status='2' and fhe_start=0 
+union all   select 8 Tr,fh_to_id CustId ,h.fh_id AS BillID,h.sec_insert_date transdate , fh_value TransValue    , 'صرف ورقة مالية' TransType   ,fh_notes TransNotes ,h.sec_insert_uid UserId ,0 TransSubType from f_transaction_header h join f_transaction_header_ext d on d.fh_id=h.fh_id      WHERE fh_to_type=1 and fh_trans_type=2 and fhe_start=0 
+union all   select 9 Tr,fh_to_id CustId,h.fh_id BillID ,d.sec_update_date transdate   ,-1*fh_value TransValue ,'الغاء ورقه ماليه صادره' TransType   ,fh_notes TransNotes ,h.sec_insert_uid UserId ,0 TransSubType from f_transaction_header h     join f_transaction_header_ext d on d.fh_id=h.fh_id    WHERE fh_to_type=1 and fh_trans_type=2 AND fhe_paper_status in ('2','3') and fhe_start=0 
+union all   SELECT 10 Tr, fn_who_id as CustId ,fn_id as BillId ,sec_insert_date Transdate  ,fn_value  TransVal  ,'إشعار إضافة' as TransType   ,fn_notes TransNotes , sec_insert_uid UserId ,0 TransSubType  FROM F_Notices    where fn_type=1 and fn_who_type=2  
+union all    SELECT 11 Tr, fn_who_id as CustId , fn_id as BillId , sec_insert_date as datebill     ,-1*fn_value Debit,'إشعار خصم' TransType     ,fn_notes TransNotes , sec_insert_uid UserId ,0 TransSubType  FROM F_Notices  where fn_type=2 and fn_who_type=2
+UNION ALL  select 12 Tr,h.cust_id as 'CustId' ,h.sth_id as 'BillID' ,d.sec_insert_date AS 'TransDate' ,-1* d.sth_extra_expenses_back  [TransValue] , 'مرتجع مصاريف إضافية' TransType  , sth_notice TransNotes , d.sec_insert_uid UserId ,h.bill_typ TransSubType FROM sales_return d  JOIN sales_trans_h h ON h.sth_id=d.sth_id JOIN Customer c on c.cust_id=h.cust_id Left JOIN Customer_Contracts cc ON cc.cc_id=h.fh_contract_id  Where sth_flag='C' group by h.cust_id, h.sth_Id, d.sec_insert_uid , sth_notice, d.sec_insert_date,bill_typ,d.sth_extra_expenses_back having d.sth_extra_expenses_back>0
+GO
+
+----------------------------------------------------------------------
+
+-- VIEW: [dbo].[v_CustTransClass]
+-- Modified: 2026-10-09 21:46:52.770000
+create view v_CustTransClass as select  t_cust_id,sum(transvalue) t_current_credit from( SELECT tr ,v.custId t_cust_id,transvalue, Transtype trname,TransId,Transdate dt ,case when transvalue<0 then -1*transvalue else 0 end Credit ,case when transvalue>0 then transvalue else 0 end Debit ,0.00 CurrentCredit , 0.00 ItmQty , 0.00 ItmPrice  ,e_Name,Transnotes notes From v_CustTrans v left Join employee e on e.e_id=v.userId  UNION All SELECT 14 tr,a.cust_id,-1*total_cach transvalue,'مكافأة' trname, cou_Id tid, a.sec_insert_date dt ,total_cach Credit, 0.00 Debit,0.000 CurrentCredit , 0.000 ItmQty , 0.000 ItmPrice ,isnull(e_Name,'.') e_Name ,'.' notes FROM Coupons a  LEFT JOIN Employee e on e.e_id= a.sec_insert_uid Where a.bill_id=0  UNION All SELECT 15 tr,a.cust_id, total_cach transvalue,'اصدار كوبون' trname, cou_Id tid, a.sec_insert_date dt ,0.00 Credit, total_cach Debit,0.000 CurrentCredit , 0.000 ItmQty , 0.000 ItmPrice ,isnull(e_Name,'.') e_Name ,'.' notes FROM Coupons a  LEFT JOIN Employee e on e.e_id= a.sec_insert_uid  union ALL  select 16 tr,s.cust_id,-1*sc_used_value transvalue,'سداد كوبون' trname, a.sth_id tid,  DATEADD([SECOND], - 2, a.sec_insert_date) dt ,sc_used_value Credit,0.00  Debit,0.000 CurrentCredit , 0.000 ItmQty , 0.000 ItmPrice ,isnull(e_Name,'.') e_Name ,'.' notes FROM sales_cobons a  LEFT JOIN Employee e on e.e_id= a.sec_insert_uid  Inner Join sales_trans_h s on s.sth_id=a.sth_id  union ALL select  17 tr,a.cust_id,-1*total_cach transvalue,'رد كوبون' trname, cou_Id tid,  DATEADD([SECOND], - 1, a.sec_insert_date) dt ,total_cach Credit, 0.00 Debit,0.000 CurrentCredit , 0.000 ItmQty , 0.000 ItmPrice ,isnull(e_Name,'.') e_Name ,'.' notes  FROM Coupons a  LEFT JOIN Employee e on e.e_id= a.sec_insert_uid  Where a.total_cach<>a.total_bill_cash and a.bill_id<>0  UNION All SELECT 18 tr,a.cust_id,total_cach transvalue,'الغاء مكافأة' trname, cou_Id tid, a.sec_update_date dt ,0.00 Credit, total_cach Debit,0.000 CurrentCredit , 0.000 ItmQty , 0.000 ItmPrice ,isnull(e_Name,'.') e_Name ,'.' notes FROM Coupons a  LEFT JOIN Employee e on e.e_id= a.sec_insert_uid Where a.status='R'  UNION All SELECT 19 tr,a.cust_id,-1*total_cach transvalue,'الغاء كوبون' trname, cou_Id tid, a.sec_update_date dt , total_cach Credit,0.00 Debit,0.000 CurrentCredit , 0.000 ItmQty , 0.000 ItmPrice ,isnull(e_Name,'.') e_Name ,'.' notes FROM Coupons a  LEFT JOIN Employee e on e.e_id= a.sec_insert_uid Where a.status <>'N' union ALL  SELECT 20 tr,a.cust_id,-1*visa_value transvalue,'تحصيل بطاقة الأئتمان' trname, sth_id tid, a.sec_update_date dt ,visa_value Credit, 0.00 Debit,0.000 CurrentCredit , 0.000 ItmQty , 0.000 ItmPrice ,isnull(e_Name,'.') e_Name ,'.' notes FROM sales_visa_info a LEFT JOIN Employee e on e.e_id= a.sec_insert_uid Where fh_id<>0  union ALL  SELECT 21 tr,a.cust_id,visa_return_value transvalue,'مرتجع بطاقة الأئتمان' trname, sth_id tid, a.sec_update_date dt ,0.00 Credit, visa_return_value Debit,0.000 CurrentCredit , 0.000 ItmQty , 0.000 ItmPrice ,isnull(e_Name,'.') e_Name ,'.' notes FROM sales_visa_info a LEFT JOIN Employee e on e.e_id= a.sec_update_uid Where visa_return_value<>0  ) customertrans where t_cust_id<>0 group by t_cust_id
+GO
+
+----------------------------------------------------------------------
+
+-- VIEW: [dbo].[v_ItemsTrans]
+-- Modified: 2026-10-09 21:46:52.787000
+Create View [dbo].[v_ItemsTrans] as   	select 1 t_id,'Pur' t_text,s.sto_id t_sto_Id,ic.itm_id t_itm_id	,cast(isnull(sum((ptd.qnty+ptd.bonus-itm_back_qty) * (case itm_purchase_unit when 3 then 1  when 2 then (itm_unit1_unit3/itm_unit1_unit2) when 1 then itm_unit1_unit3 end)) ,0) as decimal(18,2)) t_qty  	FROM item_catalog ic join pur_trans_d ptd on ptd.itm_id=ic.itm_id  		JOIN  pur_trans_h pth on pth.pth_id= ptd.pth_id and bill_status<>1  		Join Store s on s.sto_id=pth.sto_id and activated=1 	Group by s.sto_id,ic.itm_id union all 	select 2 t_id,'PurRetGen' t_text,ibd_s_id,ic.itm_id ,cast(-1*isnull(sum(ptd.ibd_qty * (case itm_purchase_unit when 3 then 1 when 2 then (itm_unit1_unit3/itm_unit1_unit2) when 1 then itm_unit1_unit3 end)),0) as decimal(18,2)) GENRetPurchasedQTY 	from item_catalog ic join Item_back_d ptd on ptd.ibd_itm_id=ic.itm_id  		Join Store s on s.sto_id=ibd_s_id and activated=1 	Where ptd.ibd_qty>0 group by ibd_s_id,ic.itm_id union all 	select 4 t_id,'Sales' t_text,s.sto_id, ic.itm_id,cast(-1*isnull(sum((std.qnty-itm_back) * case itm_unit when 3 then 1 when 2 then (itm_unit1_unit3/itm_unit1_unit2) else itm_unit1_unit3 end),0) as decimal(18,2)) SOLDQTY 	From item_catalog ic join sales_trans_d std on std.itm_id=ic.itm_id JOIN sales_trans_h sth on sth.sth_id=std.sth_id  	Join Store s on s.sto_id=sth.sto_id and activated=1 	Where itm_nexist<>1  and isnull(itm_srvc,0)=0 	Group by s.sto_id, ic.itm_id union all 	select 6 t_id,'TransFrom' t_text, st_from_store, ic.itm_id,-1* isnull(sum(st_itm_quantity),0) TransFrom  	from item_catalog ic join store_trans st on st.st_itm_id=ic.itm_id 	Join Store s on s.sto_id=st_from_store and activated=1 	Where isnull(stnh_id,0)=0  	or exists (select * from Store_Trans_h h WHERE h.stnh_id=st.stnh_id and stnh_f_Sto_id=st_from_store  	AND (stnh_flag in ('R','S','A') or (stnh_flag ='P' and isnull(stnh_pend_affect_stk,0)=1))) And isnull(st_c_id,0)>0 	group by st_from_store, ic.itm_id union all 	select 3 t_id,'TransTo' t_text, st_to_store, ic.itm_id, isnull(sum(st_itm_quantity),0) TransTo 	 	from item_catalog ic join store_trans st on st.st_itm_id=ic.itm_id  		Join Store s on s.sto_id=st_to_store and activated=1 	Where isnull(stnh_id,0)=0 or exists (select * from Store_Trans_h h WHERE stnh_flag in ('R','A') and h.stnh_id=st.stnh_id and stnh_f_sto_id=st_from_store) And isnull(st_c_id,0)>0 	group by st_to_store, ic.itm_id union all 	select 5 t_id,'BeginSock' t_text, s.sto_id, itm_id, isnull(sum(itm_qty),0) BeginSock  	From item_class k Join Store s on s.sto_id=k.stock_id and activated=1 	Where active_flg='B' 	Group by s.sto_id, itm_id union all 	select 7 t_id,'Taswyya' t_text, iqc_store_id,iqc_itm_id,isnull(sum(iqc_new_quantity-iqc_old_quantity),0) Taswyya 	from Item_Quantity_Changes st 	Join Store s on s.sto_id=iqc_store_id and activated=1 	Group by iqc_store_id,iqc_itm_id union all 	select 9 t_id,'Inventory' t_text,inv_sto_id, std.invd_itm_id,cast(isnull(sum((invd_new_qty-invd_old_qty) *(case invd_itm_unit when 3 then 1 when 2 then  (itm_unit1_unit3/itm_unit1_unit2) else itm_unit1_unit3 end)),0) as decimal(18,2)) [qnty]  	FROM item_catalog ic join Inventory_d std on std.invd_itm_id=ic.itm_id JOIN Inventory_h sth on sth.inv_id=std.invd_inv_id  	Join Store s on s.sto_id=inv_sto_id and activated=1 	Where sth.inv_flag='C' and invd_new_qty-invd_old_qty<>0  	Group by  inv_sto_id, std.invd_itm_id
+GO
+
+----------------------------------------------------------------------
+
+-- VIEW: [dbo].[v_ItemsTransClass]
+-- Modified: 2026-10-09 21:46:52.787000
+CREATE View [dbo].[v_ItemsTransClass] As select 1 t_id,'Pur' t_text,s.sto_id t_sto_Id,ic.itm_id t_itm_id,ptd.c_id t_c_id,cast( isnull(sum((ptd.qnty+ptd.bonus-itm_back_qty) * (case itm_purchase_unit when 3 then 1 when 2 then (itm_unit1_unit3/itm_unit1_unit2) when 1 then itm_unit1_unit3 end)) ,0) as decimal(18,2)) t_Qty    ,exp_date t_exp_date  FROM item_catalog ic join pur_trans_d ptd on ptd.itm_id=ic.itm_id   JOIN pur_trans_h pth on pth.pth_id= ptd.pth_id and bill_status<>1   Join Store s on s.sto_id=pth.sto_id and activated=1   Where isnull(c_id,0)>0   Group by s.sto_id,ic.itm_id,ptd.c_id,exp_date union all   select 2 t_id,'PurRetGen' t_text,ibd_s_id,ic.itm_id,ptd.ibd_c_id,cast( -1*isnull(sum(ptd.ibd_qty * (case itm_purchase_unit when 3 then 1 when 2 then (itm_unit1_unit3/itm_unit1_unit2) when 1 then itm_unit1_unit3 end)),0) as decimal(18,2)) GENRetPurchasedQTY,ibd_exp_date t_exp_date  FROM item_catalog ic    join Item_back_d ptd on ptd.ibd_itm_id=ic.itm_id    Join Store s on s.sto_id=ibd_s_id and activated=1    Where ptd.ibd_qty>0    group by ibd_s_id,ic.itm_id,ptd.ibd_c_id,ibd_exp_date UNION ALL  select 4 t_id,'Sales' t_text,s.sto_id, ic.itm_id,case when c_id<>0 then c_id else (select Max(c_id) from item_class_store where ic.itm_id=item_class_store.itm_id and item_class_store.sto_id=s.sto_id )end c_id,cast(-1*isnull(sum((std.qnty-itm_back) * case itm_unit when 3 then 1   when 2 then (itm_unit1_unit3/itm_unit1_unit2)   else itm_unit1_unit3 end),0) as decimal(18,2)) SOLDQTY ,cast(exp_date as datetime) t_exp_date   From item_catalog ic join sales_trans_d std on std.itm_id=ic.itm_id join sales_trans_h sth on sth.sth_id=std.sth_id    Join Store s on s.sto_id=sth.sto_id and activated=1   Where itm_nexist<>1    and isnull(itm_srvc,0)=0   Group by s.sto_id, ic.itm_id,c_id,cast(exp_date as datetime) UNION ALL  select 6 t_id,'TransFrom' t_text, st_from_store, ic.itm_id, st_c_id,-1*isnull(sum(st_itm_quantity),0) TransFrom,st_itm_expiry t_exp_date   FROM item_catalog ic join store_trans st on st.st_itm_id=ic.itm_id    Join Store s on s.sto_id=st_from_store and activated=1   Where isnull(stnh_id,0)=0     or exists (select * from Store_Trans_h h WHERE h.stnh_id=st.stnh_id and stnh_f_Sto_id=st_from_store     AND (stnh_flag in ('R','S','A') or (stnh_flag ='P' and isnull(stnh_pend_affect_stk,0)=1)))   group by st_from_store, ic.itm_id, st_c_id,st_itm_expiry UNION ALL  select 3 t_id,'TransTo' t_text, st_to_store, ic.itm_id, st_c_id, isnull(sum(st_itm_quantity),0) TransTo ,st_itm_expiry t_exp_date   FROM item_catalog ic join store_trans st on st.st_itm_id=ic.itm_id    Join Store s on s.sto_id=st_to_store and activated=1     Where ( isnull(stnh_id,0)=0  or stnh_id in (select stnh_id from Store_Trans_h WHERE stnh_flag in ('R','A') and stnh_f_Sto_id=st_from_store and stnh_t_Sto_id=st_to_store))   group by st_to_store, ic.itm_id, st_c_id,st_itm_expiry UNION ALL  select 5 t_id,'BeginSock' t_text, s.sto_id, itm_id, c_id, isnull(sum(itm_qty),0) BeginSock , null t_exp_date  From item_class k Join Store s on s.sto_id=k.stock_id and activated=1  Where active_flg='B'  Group by s.sto_id, itm_id, c_id UNION ALL  select 7 t_id,'Taswyya' t_text, iqc_store_id,iqc_itm_id,iqc_c_id, sum(isnull(iqc_new_quantity,0) - isnull(iqc_old_quantity,0)) Taswyya ,iqc_expiry  FROM Item_Quantity_Changes st    Join Store s on s.sto_id=iqc_store_id and activated=1  Group by iqc_store_id,iqc_itm_id,iqc_c_id,iqc_expiry UNION ALL  select 9 t_id,'Inventory' t_text,inv_sto_id, std.invd_itm_id,case when invd_c_id<>0 then invd_c_id else (select Max(c_id) from item_class_store where std.invd_itm_id=item_class_store.itm_id and item_class_store.sto_id=inv_sto_id )end invd_c_id, isnull(sum((invd_new_qty-invd_old_qty) *(case invd_itm_unit when 3 then 1 when 2 then (itm_unit1_unit3/itm_unit1_unit2) else itm_unit1_unit3 end)),0) [qnty] ,invd_new_exp_date  FROM item_catalog ic JOIN Inventory_d std on std.invd_itm_id=ic.itm_id   JOIN Inventory_h sth on sth.inv_id=std.invd_inv_id   Join Store s on s.sto_id=inv_sto_id and activated=1  Where sth.inv_flag='C' and invd_new_qty-invd_old_qty<>0 Group by inv_sto_id, std.invd_itm_id,invd_c_id,invd_new_exp_date
+GO
+
+----------------------------------------------------------------------
+
+-- VIEW: [dbo].[v_sales_trans_d]
+-- Modified: 2026-10-09 21:46:52.753000
+CREATE view [dbo].[v_sales_trans_d] as select sto_id ,itm_id ,sd.qnty ,sd.itm_back ,itm_unit ,sd.sec_insert_date FROM sales_trans_d sd join sales_trans_h sh on sh.sth_id=sd.sth_id union all select std_stock_id sto_id ,itm_id ,sd.qnty ,sd.itm_back ,itm_unit ,sd.sec_insert_date FROM r_sales_trans_d sd
+GO
+
+----------------------------------------------------------------------
+
+-- VIEW: [dbo].[v_vendorOpen]
+-- Modified: 2026-10-09 21:46:52.753000
+create view v_vendorOpen as
+Select ven_id from pur_trans_h
+union all select ibh_ven_id as ven_id from item_back_h
+union all select fh_from_id as ven_id from F_Transaction_Header where fh_from_type=2
+union all select fh_to_id as ven_id from F_Transaction_Header where fh_to_type=2
+union all select fn_who_id as ven_id from F_Notices where fn_who_type=1
+GO
+
+----------------------------------------------------------------------
+
+-- VIEW: [dbo].[v_VenTrans]
+-- Modified: 2026-10-09 21:46:52.787000
+CREATE view [dbo].[v_VenTrans] as SELECT 0 Tr,ven_id as VenID ,0 as TransId,sec_insert_date AS TransDate,cast(isnull(ven_start_credit,0) - isnull(ven_start_debit,0) as decimal(18,3)) [TransValue], 'رصيد إفتتاحى' TransType , '' TransNotes , null UserId FROM vendor union all  select 1 Tr,pth2.ven_id as 'VenID' ,pth2.pth_id as 'BillID' ,pth2.sec_insert_date AS 'TransDate', cast( sum (( qnty*((((itm_pur_price*((100-isnull(itm_extra_dis,0))/100))  *((100-isnull(pth2.total_dis_per,0))/100)))+itm_tax_price)) +(itm_tax_price*bonus) - (isnull(pth2.total_des_mon,0)/no_of_items) + (case isnull(p_other_expenses_cost,0) when 1 then (isnull(p_other_expenses,0)/no_of_items) else 0 end))+isnull(sum(qnty*itm_pur_price*(isnull(pth_source_tax,0)/100)),0) as decimal(18,3)) [TransValue], 'فاتوره شراء' TransType  , isnull(ven_bill_no +';','') + pth_notice TransNotes , pth2.sec_insert_uid UserId FROM pur_trans_d ptd join pur_trans_h pth2 on pth2.pth_id=ptd.pth_id  Where pth2.bill_status<>1    group by pth2.ven_id ,pth2.pth_id ,pth2.sec_insert_date ,pth_notice ,pth2.sec_insert_uid,ven_bill_no UNION ALL SELECT 2 Tr,h.ven_id, h.pth_id ,CAST(CONVERT(CHAR(17), d.sec_update_date,113) AS datetime) ,  cast( -1* (isnull(sum(case when (itm_back_qty-itm_back_bonus)<qnty OR bonus=0 then ( (itm_back_qty-itm_back_bonus) * (itm_back_pharm+itm_back_tax)) + (itm_back_bonus*itm_back_tax) else ((qnty * (itm_back_pharm+itm_back_tax)) + ((itm_back_qty-qnty)*itm_back_tax))end ),0)  +isnull(sum((case when itm_back_qty<qnty then itm_back_qty else qnty end)*itm_pur_price*(isnull(pth_source_tax_return,0)/100)),0) ) as decimal(18,3)) [TransValue] , 'مرتجع شراء فاتورة' as BillRet  , pth_notice TransNotes , d.sec_update_uid UserId FROM pur_trans_d d join pur_trans_h h on d.pth_id=h.pth_id  Where itm_back>0 AND bill_status<>1   group by h.pth_id ,h.ven_id ,h.bill_status ,CAST(CONVERT(CHAR(17), d.sec_update_date,113) AS datetime), pth_notice , d.sec_update_uid union all  SELECT 3 Tr,ibh_ven_id as venid ,ibh_id ,ph.sec_insert_date as transdate ,cast( -1* isnull(sum(ibd_qty * (ibd_pharm_price+ibd_tax_price)),0)  as decimal(18,3)) [TransValue] ,'مرتجع شراء عام'  , ibh_notes TransNotes , ph.sec_insert_uid UserId FROM item_back_h ph  join item_back_d pd on ibh_id =ibd_ibh_id  join item_catalog ic on ic.itm_id=ibd_itm_id  group by ibh_ven_id ,ph.sec_insert_date ,ibd_ibh_id ,ibh_id, ibh_notes , ph.sec_insert_uid union all  select 4 Tr,fh_from_id as VenId ,fh_id BillID ,sec_insert_date as TransDate, isnull(sum(fh_value),0) TransValue , 'توريد نقديه' TransType  , fh_notes TransNotes , null UserId from f_transaction_header   where fh_from_type=2 and fh_trans_type=1   group by fh_from_id, fh_id,fh_trans_type, sec_insert_date ,fh_trans_type ,fh_notes union all  select 5 Tr,fh_to_id as VenId ,fh_id as BillID , sec_insert_date as billdate,-1*fh_value TransValue ,'صرف نقديه' TransType  ,fh_notes TransNotes ,h.sec_insert_uid UserId FROM f_transaction_header h   where fh_to_type=2 and fh_trans_type=1 union all  select 6 Tr,fh_from_id VenId,h.fh_id BillID,h.sec_insert_date transdate  ,fh_value TransValue, 'استلام ورقه مالية' TransType  ,fh_notes TransNotes ,h.sec_insert_uid UserId FROM f_transaction_header h join f_transaction_header_ext on f_transaction_header_ext.fh_id=h.fh_id  union all  select 7 Tr,fh_from_id as VenId ,h.fh_id AS BillID, f_transaction_header_ext.sec_update_date as transdate  ,-1* fh_value TransValue , 'الغاء ورقه ماليه مستلمه' TransType  ,fh_notes TransNotes ,h.sec_insert_uid UserId from f_transaction_header h join f_transaction_header_ext on f_transaction_header_ext.fh_id=h.fh_id  union all  select 8 Tr,fh_to_id VenId ,h.fh_id AS BillID,h.sec_insert_date transdate , -1*fh_value TransValue  , 'صرف ورقة مالية' TransType  ,fh_notes TransNotes ,h.sec_insert_uid UserId from f_transaction_header h join f_transaction_header_ext on f_transaction_header_ext.fh_id=h.fh_id   WHERE fh_to_type=2 and fh_trans_type=2 and fhe_start=0    union all  select 9 Tr,fh_to_id VenId,h.fh_id BillID ,f_transaction_header_ext.sec_update_date transdate  ,fh_value TransValue ,'الغاء ورقه ماليه صادره' TransType  ,fh_notes TransNotes ,h.sec_insert_uid UserId from f_transaction_header h  join f_transaction_header_ext on f_transaction_header_ext.fh_id=h.fh_id  WHERE fh_to_type=2 and fh_trans_type=2 and fhe_start=0 and fhe_paper_status ='2'   union all  SELECT 10 Tr, fn_who_id as VenId ,fn_id as BillId ,sec_insert_date Transdate ,fn_value TransVal ,'إشعار إضافة' as TransType  ,fn_notes TransNotes , sec_insert_uid UserId FROM F_Notices  where fn_type=1 and fn_who_type=1 union all  SELECT 11 Tr, fn_who_id as VenId , fn_id as BillId , sec_insert_date as datebill  ,-1*fn_value Debit,'إشعار خصم' TransType  ,fn_notes TransNotes , sec_insert_uid UserId FROM F_Notices where fn_type=2 and fn_who_type=1 and fn_notes<>'تعديل خصومات فواتير شراء'
+GO
+
+----------------------------------------------------------------------
+
+-- VIEW: [dbo].[v_VenTrans_BillDate]
+-- Modified: 2026-10-09 21:46:52.753000
+create view [dbo].[v_VenTrans_BillDate] as SELECT 0 Tr,ven_id as VenID ,0 as TransId,sec_insert_date AS TransDate,cast(isnull(ven_start_credit,0) - isnull(ven_start_debit,0) as decimal(18,3)) [TransValue], 'رصيد إفتتاحى' TransType , '' TransNotes , null UserId FROM vendor union all  select 1 Tr,pth2.ven_id as 'VenID' ,pth2.pth_id as 'BillID' ,pth2.ven_bill_date AS 'TransDate', cast( sum (( qnty*((((itm_pur_price*((100-isnull(itm_extra_dis,0))/100))  *((100-isnull(pth2.total_dis_per,0))/100)))+itm_tax_price)) +(itm_tax_price*bonus) - (isnull(pth2.total_des_mon,0)/no_of_items) + (case isnull(p_other_expenses_cost,0) when 1 then (isnull(p_other_expenses,0)/no_of_items) else 0 end))+isnull(sum(qnty*itm_pur_price*(isnull(pth_source_tax,0)/100)),0) as decimal(18,3)) [TransValue], 'فاتوره شراء' TransType  , isnull(ven_bill_no +';','') + pth_notice TransNotes , pth2.sec_insert_uid UserId FROM pur_trans_d ptd join pur_trans_h pth2 on pth2.pth_id=ptd.pth_id  Where pth2.bill_status<>1    group by pth2.ven_id ,pth2.pth_id ,pth2.ven_bill_date ,pth_notice ,pth2.sec_insert_uid,ven_bill_no UNION ALL SELECT 2 Tr,h.ven_id, h.pth_id ,CAST(CONVERT(CHAR(17), d.sec_update_date,113) AS datetime) ,  cast( -1* (isnull(sum(case when (itm_back_qty-itm_back_bonus)<qnty OR bonus=0 then ( (itm_back_qty-itm_back_bonus) * (itm_back_pharm+itm_back_tax)) + (itm_back_bonus*itm_back_tax) else ((qnty * (itm_back_pharm+itm_back_tax)) + ((itm_back_qty-qnty)*itm_back_tax))end ),0)  +isnull(sum((case when itm_back_qty<qnty then itm_back_qty else qnty end)*itm_pur_price*(isnull(pth_source_tax_return,0)/100)),0) ) as decimal(18,3)) [TransValue] , 'مرتجع شراء فاتورة' as BillRet  , pth_notice TransNotes , d.sec_update_uid UserId FROM pur_trans_d d join pur_trans_h h on d.pth_id=h.pth_id  Where itm_back>0 AND bill_status<>1   group by h.pth_id ,h.ven_id ,h.bill_status ,CAST(CONVERT(CHAR(17), d.sec_update_date,113) AS datetime), pth_notice , d.sec_update_uid union all  SELECT 3 Tr,ibh_ven_id as venid ,ibh_id ,ph.sec_insert_date as transdate ,cast( -1* isnull(sum(ibd_qty * (ibd_pharm_price+ibd_tax_price)),0)  as decimal(18,3)) [TransValue] ,'مرتجع شراء عام'  , ibh_notes TransNotes , ph.sec_insert_uid UserId FROM item_back_h ph  join item_back_d pd on ibh_id =ibd_ibh_id  join item_catalog ic on ic.itm_id=ibd_itm_id  group by ibh_ven_id ,ph.sec_insert_date ,ibd_ibh_id ,ibh_id, ibh_notes , ph.sec_insert_uid union all  select 4 Tr,fh_from_id as VenId ,fh_id BillID ,sec_insert_date as TransDate, isnull(sum(fh_value),0) TransValue , 'توريد نقديه' TransType  , fh_notes TransNotes , null UserId from f_transaction_header   where fh_from_type=2 and fh_trans_type=1   group by fh_from_id, fh_id,fh_trans_type, sec_insert_date ,fh_trans_type ,fh_notes union all  select 5 Tr,fh_to_id as VenId ,fh_id as BillID , sec_insert_date as billdate,-1*fh_value TransValue ,'صرف نقديه' TransType  ,fh_notes TransNotes ,h.sec_insert_uid UserId FROM f_transaction_header h   where fh_to_type=2 and fh_trans_type=1 union all  select 6 Tr,fh_from_id VenId,h.fh_id BillID,h.sec_insert_date transdate  ,fh_value TransValue, 'استلام ورقه مالية' TransType  ,fh_notes TransNotes ,h.sec_insert_uid UserId FROM f_transaction_header h join f_transaction_header_ext on f_transaction_header_ext.fh_id=h.fh_id  union all  select 7 Tr,fh_from_id as VenId ,h.fh_id AS BillID, f_transaction_header_ext.sec_update_date as transdate  ,-1* fh_value TransValue , 'الغاء ورقه ماليه مستلمه' TransType  ,fh_notes TransNotes ,h.sec_insert_uid UserId from f_transaction_header h join f_transaction_header_ext on f_transaction_header_ext.fh_id=h.fh_id  union all  select 8 Tr,fh_to_id VenId ,h.fh_id AS BillID,h.sec_insert_date transdate , -1*fh_value TransValue  , 'صرف ورقة مالية' TransType  ,fh_notes TransNotes ,h.sec_insert_uid UserId from f_transaction_header h join f_transaction_header_ext on f_transaction_header_ext.fh_id=h.fh_id   WHERE fh_to_type=2 and fh_trans_type=2 and fhe_start=0    union all  select 9 Tr,fh_to_id VenId,h.fh_id BillID ,f_transaction_header_ext.sec_update_date transdate  ,fh_value TransValue ,'الغاء ورقه ماليه صادره' TransType  ,fh_notes TransNotes ,h.sec_insert_uid UserId from f_transaction_header h  join f_transaction_header_ext on f_transaction_header_ext.fh_id=h.fh_id  WHERE fh_to_type=2 and fh_trans_type=2 and fhe_start=0 and fhe_paper_status ='2'   union all  SELECT 10 Tr, fn_who_id as VenId ,fn_id as BillId ,sec_insert_date Transdate ,fn_value TransVal ,'إشعار إضافة' as TransType  ,fn_notes TransNotes , sec_insert_uid UserId FROM F_Notices  where fn_type=1 and fn_who_type=1 union all  SELECT 11 Tr, fn_who_id as VenId , fn_id as BillId , sec_insert_date as datebill  ,-1*fn_value Debit,'إشعار خصم' TransType  ,fn_notes TransNotes , sec_insert_uid UserId FROM F_Notices where fn_type=2 and fn_who_type=1 and fn_notes<>'تعديل خصومات فواتير شراء'
+GO
+
+----------------------------------------------------------------------
+
+File: Genius_DNA_Extraction/502- all_triggers_definitions.sql
+---
+-- ============================================================
+-- GENIUS DATABASE: ALL TRIGGERS DEFINITIONS
+-- ============================================================
+
+-- TRIGGER: [UPDATEDATE] ON [dbo].[Customer]
+-- Disabled: False | Instead Of: False
+CREATE TRIGGER [UPDATEDATE] ON [dbo].[Customer] 
+FOR UPDATE
+AS
+
+IF  UPDATE(cust_current_credit) 
+BEGIN
+	DECLARE @id decimal(18,0)
+	select @id=(SELECT cust_id FROM inserted)
+	update customer set sec_update_date=getdate() where cust_id=@id
+END
+GO
+
+----------------------------------------------------------------------
+
+-- TRIGGER: [watch_cust_credit_chnge] ON [dbo].[Customer]
+-- Disabled: False | Instead Of: False
+CREATE TRIGGER watch_cust_credit_chnge ON customer FOR INSERT, UPDATE AS DECLARE @custId decimal(18,0) DECLARE @old_credit money DECLARE @new_credit money DECLARE @program_name VARCHAR(200) DECLARE @pc_name VARCHAR(200) IF EXISTS (select * from deleted) BEGIN IF UPDATE(cust_current_credit) BEGIN  select @custId = (SELECT cust_id FROM inserted)  select @old_credit= (SELECT cust_current_credit FROM deleted)  select @new_credit= (SELECT cust_current_credit FROM inserted)  select @program_name= (SELECT program_name from master.dbo.sysprocesses (nolock) where spid=@@spid)  select @pc_name= (SELECT hostname from master.dbo.sysprocesses (nolock) where spid=@@spid)  INSERT INTO customer_credit_chng(cc_cust_id, cc_old_credit, cc_new_credit, cc_prog_name, cc_pc_name, cc_operation) values (@custId, @old_credit, @new_credit, @program_name, @pc_name, 'Update') END END ELSE BEGIN IF EXISTS (select * from inserted) BEGIN  select @custId = (SELECT cust_id FROM inserted)  select @old_credit= (SELECT cust_current_credit FROM deleted)  select @new_credit= (SELECT cust_current_credit FROM inserted)  select @program_name= (SELECT program_name from master.dbo.sysprocesses (nolock) where spid=@@spid)  select @pc_name= (SELECT hostname from master.dbo.sysprocesses (nolock) where spid=@@spid)  INSERT INTO customer_credit_chng(cc_cust_id, cc_old_credit, cc_new_credit, cc_prog_name, cc_pc_name, cc_operation) values (@custId, @old_credit, @new_credit, @program_name, @pc_name, 'Insert') END END
+GO
+
+----------------------------------------------------------------------
+
+-- TRIGGER: [delete_duplicate_records] ON [dbo].[F_Transaction_Header]
+-- Disabled: False | Instead Of: False
+create TRIGGER [dbo].[delete_duplicate_records] ON [dbo].[f_transaction_header] 
+FOR INSERT, UPDATE 
+AS 
+DECLARE @fh_notes VARCHAR(200) 
+DECLARE @fh_trans_type decimal(18,0) 
+DECLARE @fh_trans_type2 decimal(18,0)
+DECLARE @fh_form_type decimal(18,0)
+DECLARE @fh_id decimal(18,0)
+
+select @fh_notes = (SELECT fh_notes FROM inserted)
+select @fh_trans_type = (SELECT fh_trans_type FROM inserted)
+select @fh_trans_type2 = (SELECT fh_trans_type2 FROM inserted)
+select @fh_form_type = (SELECT fh_form_type FROM inserted)
+select @fh_id = (SELECT fh_id FROM inserted)
+
+if( @fh_trans_type=1 and @fh_trans_type2=1 and @fh_form_type=1 and @fh_notes like '%فاتورة بيع  رقم%')
+begin
+if not exists (select * from sysobjects where name='F_Transaction_Header_SaveDeleteRecords' and xtype='U')
+CREATE TABLE [dbo].[F_Transaction_Header_SaveDeleteRecords] (
+	[fh_id] [decimal](18, 0)  NULL ,
+	[fh_trans_type] [varchar] (2) COLLATE SQL_Latin1_General_CP1256_CI_AS NULL ,
+	[fh_trans_type2] [varchar] (2) COLLATE SQL_Latin1_General_CP1256_CI_AS NULL ,
+	[fh_code] [varchar] (10) COLLATE SQL_Latin1_General_CP1256_CI_AS NULL ,
+	[fh_value] [money] NULL ,
+	[fh_from_type] [varchar] (2) COLLATE SQL_Latin1_General_CP1256_CI_AS NULL ,
+	[fh_from_id] [decimal](18, 0) NULL ,
+	[fh_to_type] [varchar] (2) COLLATE SQL_Latin1_General_CP1256_CI_AS NULL ,
+	[fh_to_id] [decimal](18, 0) NULL ,
+	[fh_notes] [varchar] (250) COLLATE SQL_Latin1_General_CP1256_CI_AS NULL ,
+	[fh_actual_date] [datetime] NULL ,
+	[fh_computer] [varchar] (100) COLLATE SQL_Latin1_General_CP1256_CI_AS NULL ,
+	[fh_actual_cashier_id] [decimal](18, 0) NULL ,
+	[fh_form_type] [int] NULL ,
+	[sec_insert_uid] [varchar] (50) COLLATE SQL_Latin1_General_CP1256_CI_AS NULL ,
+	[sec_insert_date] [datetime] NULL ,
+	[sec_update_uid] [varchar] (50) COLLATE SQL_Latin1_General_CP1256_CI_AS NULL ,
+	[sec_update_date] [datetime] NULL ,
+	[fh_sto_id] [decimal](18, 0) NULL ,
+	[fh_cost_sto_id] [int] NULL 
+)
+Insert into F_Transaction_Header_SaveDeleteRecords select * from f_transaction_header where fh_trans_type=1 and fh_trans_type2=1 and fh_form_type=1 and fh_notes=@fh_notes and fh_id<>@fh_id
+   delete from f_transaction_header where fh_trans_type=1 and fh_trans_type2=1 and fh_form_type=1 and fh_notes=@fh_notes and fh_id<>@fh_id
+end
+GO
+
+----------------------------------------------------------------------
+
+-- TRIGGER: [close_stock] ON [dbo].[Item_Class_Store]
+-- Disabled: False | Instead Of: False
+Create TRIGGER [close_stock] ON [Item_Class_Store] After UPDATE, Insert 
+AS 
+DECLARE @StoreId decimal(18,0) 
+select @StoreId = (SELECT top 1 sto_id FROM inserted) 
+
+if EXISTS (select sto_id from store where sto_id=@StoreId and activated<>2)
+Begin
+	------ ---------- --------------- SaveMonthClose
+	declare @lastdate as datetime
+	declare @currdate as datetime
+	set @currdate= getdate()
+	set @lastdate =(select isnull(last_month_close_dt,'2013/05/01') From sys_setting)
+	if DATEDIFF ( month , @lastdate , @currdate ) > 0
+	Begin
+		insert into ICS_Month_Close(c_id,itm_id,sto_id,ven_id,itm_qty,pharm_price,sell_price,sell_tax,itm_expiry_date,sec_insert_date,itm_purchase_unit,itm_unit1_unit2,itm_unit1_unit3)
+		select c_id,ics.itm_id,sto_id,ven_id,itm_qty,pharm_price,itm_def_sell_price sell_price,sell_tax,itm_expiry_date,@currdate sec_insert_date,itm_purchase_unit,itm_unit1_unit2,itm_unit1_unit3
+		From item_class_store ics join item_catalog ic on ic.itm_id=ics.itm_id
+		Where sto_id in (Select sto_id from store where activated=1)
+		and itm_qty<>0
+	
+		update sys_setting set last_month_close_dt=@currdate
+	
+	------ ---------- --------------- Undo item change 
+	DECLARE @ItemId decimal(18,0) 
+	DECLARE @ClassId decimal(18,0) 
+	DECLARE @OldQty decimal(18,0) 
+	DECLARE @OldPharmPrice money
+	DECLARE @OldTaxPrice money
+
+	IF EXISTS (select * from deleted) -- case update
+	Begin
+		select @ItemId = (SELECT itm_id FROM inserted) 
+		select @ClassId = (SELECT c_id FROM inserted) 
+		select @OldQty = (SELECT isnull(itm_qty,0) FROM deleted)
+		select @OldPharmPrice = (SELECT isnull(pharm_price,0) FROM deleted)
+		select @OldTaxPrice = (SELECT isnull(sell_tax,0) FROM deleted)
+
+		update ICS_Month_Close set itm_qty=@OldQty,pharm_price=@OldPharmPrice,sell_tax=@OldTaxPrice
+			where itm_id=@ItemId and c_id=@ClassId and sto_id=@StoreId and sec_insert_date=(select last_month_close_dt from sys_setting)
+	End
+	else--Insert
+	Begin
+		IF EXISTS (select * from inserted) 
+		BEGIN
+			select @ItemId = (SELECT itm_id FROM inserted) 
+			select @ClassId = (SELECT c_id FROM inserted) 
+			delete from ICS_Month_Close where itm_id=@ItemId and c_id=@ClassId and sto_id=@StoreId
+		End
+	End
+	End
+End
+GO
+
+----------------------------------------------------------------------
+
+-- TRIGGER: [watch_stock] ON [dbo].[Item_Class_Store]
+-- Disabled: False | Instead Of: False
+---//---//---//---//---//---//---//---//---//---//---//---//---//---//---//---//---//---//---//---//---//---//---//
+Create TRIGGER watch_stock ON Item_Class_Store 
+FOR INSERT, UPDATE 
+AS 
+DECLARE @AppName VARCHAR(200) 
+DECLARE @PCName VARCHAR(200) 
+DECLARE @StoreId decimal(18,0) 
+DECLARE @ItemId decimal(18,0) 
+DECLARE @ClassId decimal(18,0) 
+DECLARE @OldQty decimal(18,0) 
+DECLARE @NewQty decimal(18,0) 
+DECLARE @itm_exp datetime 
+select @AppName = (SELECT top 1 program_name from master.dbo.sysprocesses (nolock) where spid=@@spid) 
+select @PCName = (SELECT top 1 hostname from master.dbo.sysprocesses (nolock) where spid=@@spid) 
+IF EXISTS (select * from deleted) 
+BEGIN 
+	IF UPDATE(itm_qty) or UPDATE(itm_expiry_date)
+	BEGIN 
+		select @StoreId = (SELECT sto_id FROM inserted) 		
+		if EXISTS (select sto_id from store where sto_id=@StoreId and activated<>2) 
+		Begin
+			select @ItemId = (SELECT itm_id FROM inserted) 
+			select @ClassId = (SELECT c_id FROM inserted) 
+			select @OldQty = (SELECT itm_qty FROM deleted) 
+			select @NewQty = (SELECT itm_qty FROM inserted) 
+			select @itm_exp = (SELECT itm_expiry_date FROM deleted)
+			insert into watch_qty_chng (c_id,itm_id,sto_id,old_qty,new_qty,prog_nm,pc_nm,oper,itm_expiry_date) 
+				values (@ClassId,@ItemId ,@StoreId,@OldQty,@NewQty,@AppName,@PCName,'UPDATE',@itm_exp) 
+		END
+	END 
+END 
+ELSE 
+BEGIN 
+	IF EXISTS (select * from inserted) 
+	BEGIN 
+		select @StoreId = (SELECT sto_id FROM inserted) 
+		if EXISTS (select sto_id from store where sto_id=@StoreId and activated<>2)
+		Begin
+			select @ItemId = (SELECT itm_id FROM inserted) 
+			select @ClassId = (SELECT c_id FROM inserted) 
+			select @OldQty = (SELECT isnull(itm_qty,0) FROM deleted) 
+			select @NewQty = (SELECT itm_qty FROM inserted) 
+			select @itm_exp = (SELECT itm_expiry_date FROM deleted)
+			insert into watch_qty_chng (c_id,itm_id,sto_id,old_qty,new_qty,prog_nm,pc_nm,oper,itm_expiry_date) 
+				values (@ClassId,@ItemId ,@StoreId,@OldQty,@NewQty,@AppName,@PCName,'INSERT',@itm_exp) 
+		End
+	END 
+END
+GO
+
+----------------------------------------------------------------------
+
+-- TRIGGER: [VUPDATEDATE] ON [dbo].[Vendor]
+-- Disabled: False | Instead Of: False
+CREATE TRIGGER [VUPDATEDATE] ON [dbo].[vendor] 
+FOR UPDATE
+AS
+IF  UPDATE(ven_current_credit) 
+BEGIN
+	DECLARE @id decimal(18,0)
+	select @id=(SELECT ven_id FROM inserted)
+	update vendor set sec_update_date=getdate() where ven_id=@id
+END
+GO
+
+----------------------------------------------------------------------
+
+-- TRIGGER: [watch_vendor_credit_chnge] ON [dbo].[Vendor]
+-- Disabled: False | Instead Of: False
+CREATE TRIGGER watch_vendor_credit_chnge ON vendor FOR INSERT, UPDATE AS DECLARE @vendId decimal(18,0) DECLARE @old_credit money DECLARE @new_credit money DECLARE @program_name VARCHAR(200) DECLARE @pc_name VARCHAR(200) IF EXISTS (select * from deleted) BEGIN IF UPDATE(ven_current_credit) BEGIN  select @vendId = (SELECT ven_id FROM inserted)  select @old_credit= (SELECT ven_current_credit FROM deleted)  select @new_credit= (SELECT ven_current_credit FROM inserted)  select @program_name= (SELECT program_name from master.dbo.sysprocesses (nolock) where spid=@@spid)  select @pc_name= (SELECT hostname from master.dbo.sysprocesses (nolock) where spid=@@spid)  INSERT INTO vendor_credit_chng(vc_cust_id, vc_old_credit, vc_new_credit, vc_prog_name, vc_pc_name, vc_operation) values (@vendId, @old_credit, @new_credit, @program_name, @pc_name, 'Update') END END ELSE BEGIN IF EXISTS (select * from inserted) BEGIN  select @vendId = (SELECT ven_id FROM inserted)  select @old_credit= (SELECT ven_current_credit FROM deleted)  select @new_credit= (SELECT ven_current_credit FROM inserted)  select @program_name= (SELECT program_name from master.dbo.sysprocesses (nolock) where spid=@@spid)  select @pc_name= (SELECT hostname from master.dbo.sysprocesses (nolock) where spid=@@spid)  INSERT INTO vendor_credit_chng(vc_cust_id, vc_old_credit, vc_new_credit, vc_prog_name, vc_pc_name, vc_operation) values (@vendId, @old_credit, @new_credit, @program_name, @pc_name, 'Insert') END END
+GO
+
+----------------------------------------------------------------------
