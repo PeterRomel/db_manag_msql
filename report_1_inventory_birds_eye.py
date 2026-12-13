@@ -14,9 +14,10 @@ except ImportError:
     HAS_OPENPYXL = False
 
 SERVER = os.getenv("GENIUS_DB_SERVER", "localhost,1433")
-DATABASE = os.getenv("GENIUS_DB_NAME", "Genius")
+DATABASE = os.getenv("GENIUS_DB_NAME", "genius")
 USERNAME = os.getenv("GENIUS_DB_USER", "sa")
 PASSWORD = os.getenv("GENIUS_DB_PASSWORD", "Emma@2015")
+PASSPHRASE = os.getenv("GENIUS_DB_PASSPHRASE", "Eplu$_Ph@rm@cy#2000")
 
 OUT_DIR = "outputs"
 os.makedirs(OUT_DIR, exist_ok=True)
@@ -40,6 +41,15 @@ def decode_legacy_bidi_bytes(raw_bytes) -> str:
         return ILLEGAL_XML_RE.sub("", txt)
     except Exception:
         return "Decoding Error"
+
+def resolve_item_name(sql_val, raw_bytes) -> str:
+    if isinstance(sql_val, str) and sql_val.strip():
+        return ILLEGAL_XML_RE.sub("", sql_val.strip())
+    if raw_bytes is not None and not (isinstance(raw_bytes, float) and pd.isna(raw_bytes)):
+        b = bytes(raw_bytes)
+        if len(b) > 0 and b[:4] != b"\x01\x00\x00\x00":
+            return decode_legacy_bidi_bytes(b)
+    return ""
 
 def clean_df_strings(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
@@ -218,6 +228,14 @@ SELECT
     ics.itm_id,
     cat.itm_code,
     db.primary_barcode,
+    CASE WHEN SUBSTRING(cat.itm_name_ar_encrypt, 1, 4) = 0x01000000
+         THEN CAST(DECRYPTBYPASSPHRASE(CAST(:passphrase AS VARCHAR(100)), cat.itm_name_ar_encrypt) AS VARCHAR(200)) COLLATE SQL_Latin1_General_CP1256_CI_AS
+         ELSE cat.itm_name_ar
+    END AS itm_name_ar_sql,
+    CASE WHEN SUBSTRING(cat.itm_name_en_encrypt, 1, 4) = 0x01000000
+         THEN CAST(DECRYPTBYPASSPHRASE(CAST(:passphrase AS VARCHAR(100)), cat.itm_name_en_encrypt) AS VARCHAR(200)) COLLATE SQL_Latin1_General_CP1256_CI_AS
+         ELSE cat.itm_name_en
+    END AS itm_name_en_sql,
     cat.itm_name_ar_encrypt,
     cat.itm_name_en_encrypt,
     com.com_name_ar AS company_name,
@@ -316,16 +334,19 @@ ORDER BY ics.sto_id, real_cost_value DESC
 
 with engine.connect() as conn:
     as_of_df = pd.read_sql(text(SQL_AS_OF), conn)
-    batches_df = pd.read_sql(text(SQL_BATCH_INVENTORY), conn)
+    batches_df = pd.read_sql(text(SQL_BATCH_INVENTORY), conn, params={"passphrase": PASSPHRASE})
 
 as_of_date = as_of_df["as_of_date"].iloc[0]
-batches_df["itm_name_ar"] = batches_df["itm_name_ar_encrypt"].apply(decode_legacy_bidi_bytes)
-batches_df["itm_name_en"] = batches_df["itm_name_en_encrypt"].apply(decode_legacy_bidi_bytes)
-batches_df = batches_df.drop(columns=["itm_name_ar_encrypt", "itm_name_en_encrypt"])
+
+ar_decoded = batches_df.apply(lambda r: resolve_item_name(r["itm_name_ar_sql"], r["itm_name_ar_encrypt"]), axis=1)
+en_decoded = batches_df.apply(lambda r: resolve_item_name(r["itm_name_en_sql"], r["itm_name_en_encrypt"]), axis=1)
+batches_df["itm_name_ar"] = ar_decoded.where(ar_decoded != "", en_decoded)
+batches_df["itm_name_en"] = en_decoded.where(en_decoded != "", ar_decoded)
+batches_df = batches_df.drop(columns=["itm_name_ar_sql", "itm_name_en_sql", "itm_name_ar_encrypt", "itm_name_en_encrypt"])
+
 batches_df["cost_drift_real_minus_avg"] = (batches_df["real_cost_value"] - batches_df["avg_cost_value"]).round(2)
 batches_df["potential_margin_val"] = (batches_df["retail_value"] - batches_df["real_cost_value"]).round(2)
 
-# Reorder columns nicely
 front_cols = [
     "sto_id", "store_name", "itm_id", "itm_code", "primary_barcode", "itm_name_ar", "itm_name_en",
     "company_name", "scientific_group", "item_origin", "c_id", "batch_origin_flag", "vendor_name",
@@ -339,7 +360,6 @@ front_cols = [
 ]
 batches_df = batches_df[front_cols]
 
-# 1_Executive_Summary
 store_summary = (
     batches_df.groupby(["sto_id", "store_name"], as_index=False)
     .agg(
@@ -392,13 +412,11 @@ exec_combined = pd.concat([
     mov_summary.assign(section="C_DEAD_AND_MOVEMENT_BUCKETS"),
 ], ignore_index=True)
 
-# 2_S47_Expired_Expiring
 s47_exp = batches_df[
     (batches_df["sto_id"] == 47) &
     (batches_df["expiry_bucket"].isin(["1_EXPIRED", "2_EXPIRING_0_90D", "3_EXPIRING_91_180D"]))
 ].sort_values(["expiry_bucket", "days_to_expiry", "real_cost_value"], ascending=[True, True, False])
 
-# 3_S47_Dead_Slow_Stock (aggregated to item level for clean actionability)
 s47 = batches_df[batches_df["sto_id"] == 47]
 s47_items = (
     s47.groupby([
@@ -421,10 +439,8 @@ s47_dead = s47_items[
     s47_items["movement_bucket"].isin(["1_DEAD_NEVER_SOLD", "1_DEAD_365D_PLUS", "2_DEAD_181_365D", "3_SLOW_OVERSTOCK_GT180D"])
 ].sort_values(["movement_bucket", "real_cost_value"], ascending=[True, False])
 
-# 4_S48_Consignment_Stock
 s48_batches = batches_df[batches_df["sto_id"] == 48].sort_values(["real_cost_value"], ascending=False)
 
-# 5_S47_Reorder_Velocity (active movers with low days of supply replacing broken Shortage table)
 s47_velocity = s47_items.copy()
 s47_velocity["stock_alert"] = s47_velocity.apply(
     lambda r: "CRITICAL_LT_7D_SUPPLY" if pd.notna(r["days_of_supply_90d_vel"]) and r["days_of_supply_90d_vel"] < 7 and r["item_sold_90d"] >= 3
@@ -434,7 +450,6 @@ s47_velocity["stock_alert"] = s47_velocity.apply(
 )
 s47_velocity = s47_velocity.sort_values(["item_sold_90d", "real_cost_value"], ascending=[False, False])
 
-# 7_Unit_Cost_Watchdog
 watchdog = batches_df[
     (batches_df["small_units_per_box"].fillna(1) <= 0) |
     ((batches_df["small_units_per_box"].fillna(1) >= 20) & (batches_df["real_box_cost"] < 5)) |
@@ -459,9 +474,9 @@ used_excel = write_excel_workbook(sheets, xlsx_path, csv_dir)
 
 txt_path = os.path.join(OUT_DIR, "Report_1_Inventory_Summary.txt")
 with open(txt_path, "w", encoding="utf-8") as f:
-    f.write(f"GENIUS PHARMACY ERP — REPORT 1: PHYSICAL INVENTORY BIRD'S-EYE VIEW\n")
+    f.write("GENIUS PHARMACY ERP — REPORT 1: PHYSICAL INVENTORY BIRD'S-EYE VIEW (V3 / e-Plus 13.0.92)\n")
     f.write(f"As-Of Date (Latest DB Transaction): {as_of_date} | Generated: {datetime.now():%Y-%m-%d %H:%M}\n")
-    f.write("=" * 88 + "\n\n")
+    f.write("=" * 92 + "\n\n")
     f.write("1. STRICT STORE SEPARATION TOTALS (REAL BATCH COST VS. MOVING AVG)\n")
     f.write(store_summary.to_string(index=False) + "\n\n")
     f.write("2. EXPIRY RISK BREAKDOWN (BY STORE)\n")

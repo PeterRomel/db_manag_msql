@@ -15,7 +15,7 @@ except ImportError:
     HAS_OPENPYXL = False
 
 SERVER = os.getenv("GENIUS_DB_SERVER", "localhost,1433")
-DATABASE = os.getenv("GENIUS_DB_NAME", "Genius")
+DATABASE = os.getenv("GENIUS_DB_NAME", "genius")
 USERNAME = os.getenv("GENIUS_DB_USER", "sa")
 PASSWORD = os.getenv("GENIUS_DB_PASSWORD", "Emma@2015")
 
