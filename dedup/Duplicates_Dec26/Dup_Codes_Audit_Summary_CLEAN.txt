@@ -1,0 +1,67 @@
+GENIUS PHARMACY ERP — LIST_DUP_CODES CLEAN FORENSIC AUDIT
+As-Of Date: 2026-12-16 | Generated: 2026-12-16 12:28
+========================================================================================
+
+1. OVERVIEW METRICS
+                                                        Metric      Value
+                                   As-Of Date (Latest DB Sale) 2026-12-16
+                              Raw Tokens in list_dup_codes.txt        363
+                             Unique Input Codes (Deduplicated)        363
+                             Duplicate Tokens Within Text File          0
+                           Input Codes Matched to Item_Catalog        362
+                     Input Codes Found Only in Deleted Catalog          0
+                                Input Codes Not Found Anywhere          1
+                             Distinct Item_Catalog IDs Matched        362
+                   Matched Items Currently In Stock (Store 47)        358
+                   Matched Items Currently In Stock (Store 48)          1
+                         Total Store 47 Real Cost Value (L.E.)   90581.55
+                         Total Store 48 Real Cost Value (L.E.)      560.0
+                    Items With Active Expired Stock (Store 47)         29
+                    Items With Active Expired Stock (Store 48)          0
+          Dead Stock Items In Hand (>180d Unsold / Never Sold)          0
+Items With Catalog Duplicate Siblings (Same Name/Code/Barcode)          6
+                       Items With Batch Selling-Price Mismatch         10
+           Items Where Latest Vendor Quote Sell > Catalog Sell          2
+        Out-of-Stock / Never-Used Items (Retire/Lock Purchase)          0
+
+2. ACTION BUCKETS SUMMARY
+                action_bucket  item_count  s47_boxes  s47_real_cost_val  s48_boxes  s48_real_cost_val
+  0_FIX_INPUT_TYPO_OR_DELETED           1     0.0000               0.00        0.0                0.0
+   1_REMOVE_OR_RETURN_EXPIRED          29    36.1668            1725.65        0.0                0.0
+     3_FIX_PRICE_OR_BATCH_TAG           9   226.1666             896.38        0.0                0.0
+5_ACTIVE_IN_STOCK_CHECK_MERGE         324  1201.3831           87959.52       10.0              560.0
+
+3. EXPIRED STOCK IN STORE 47 (29)
+input_code itm_id                                 itm_name_ar                                 itm_name_en  s47_expired_boxes s47_earliest_expiry  s47_real_cost_val          last_sale_date
+     59822  59822                   اريببريكس  30مجم  20اقراص                    ARIPIPREX  30 MG  20 TAB             2.0000          2024-03-01             256.00                     NaT
+     67195  67194                          سيفوبيد 1جم افيال@                          CEFOBID 1GM 1VIAL@             1.0000          2025-07-01             248.70 2026-11-10 21:17:42.703
+     79479  79479 جليفلوزامت ممتد المفعول 25مجم/1000 مجم 30 ق        GLIFLOZAMET  X R 25MG/1000MG  30 TAB             1.0000          2024-12-01             168.75                     NaT
+     76868  76845                     ابمباكوزا 10 مجم 30 قرص                       EMPACOZA 10 MG 30 TAB             1.0000          2026-10-01             143.90 2025-12-15 20:17:02.857
+     64344  64344         توبرادكـــــــــس 5 مللـى قطرة عين@                 TOBRADEX   E . DROPS 5  ML@             1.0000          2026-11-01              84.76 2026-10-31 15:57:46.350
+     66790  66789                       دكستروز5محلول 500 مل@               DEXTROSE   5%  - SOL  500 ML@             6.0000          2025-11-01              78.75 2024-09-22 18:02:33.817
+     59266  59266                        ريفاروسبير 10م 20قرص                   RIVAROSPIRE 10M 20TABLETS             0.5000          2024-01-01              78.40 2024-12-25 20:07:08.343
+     64994  64994                        اجنوكاستون 30 اقراص@                       AGNUCASTON (30 TABS)@             1.0000          2024-10-01              65.19 2024-08-02 18:38:55.420
+     59071  59071                          دونيفوكسات40م30قرص                     DONIFOXATE 40 ML 30 TAB             1.0000          2025-02-01              57.97 2026-03-23 21:58:57.197
+     69454  69455                     شوجارلو 50 مجم 30 اقراص   SUGARLO VILFAGLIPTIN 50mg 30 tablets 93LE             0.6667          2025-12-01              46.50 2025-09-05 16:49:52.730
+     82114  82078 DROPIFLOX (CIPRO FLUX+DEXA) OTIC SUSP 15 ML DROPIFLOX (CIPRO FLUX+DEXA) OTIC SUSP 15 ML             3.0000          2024-06-01              44.40 2024-06-24 20:59:17.250
+     76851  76828           كونتراهيستادين 20 مجم 30قرص 82.5ج           CONTRAHISTADIN 20 MG 30TAB 82.5le             0.6667          2026-07-01              44.15 2025-08-13 18:32:53.833
+     55355  55355                        ريسكيور 2 مجم 20 قرص                         RISCURE 2 MG 20 TAB             1.0000          2025-02-01              37.50 2025-01-22 18:59:33.493
+     58690  58690                         مافيلور 5 مج 30 قرص                         MAVILOR 5 MG 30 TAB             0.6667          2026-10-01              36.90 2026-02-04 21:45:44.843
+     76813  76792                    بيلاستيجيك 20 مجم 20 قرص                     BILASTIGEC 20 MG 20 TAB             1.0000          2026-07-01              36.15 2025-10-31 20:49:45.240
+     69780  69780                    فافرين 50 مجم 60 أقراص @                  FAVERIN  50  MG  60  TAB @             0.3333          2025-11-01              33.88 2025-11-24 17:52:09.833
+     64110  64110                     فيلداجلوز 50 مج 30 قرص@                    VILDAGLUSE 50 MG 30 TAB@             0.3333          2026-12-01              33.12 2025-03-12 20:36:33.250
+     51482  51482                  لورنوكسيكام 4 مجم 20 اقراص                   LORNOXICAM   4 MG  20 TAB             1.0000          2026-09-01              27.38 2025-02-26 18:24:46.320
+     38191  38191                       اندرال  40  مج 50 قرص                     INDERAL  40  MG  50 TAB             0.6000          2026-07-01              26.40 2026-06-08 21:32:14.217
+     63864  63864                              ايزاكارد 30 ق*             EZACARD 30 ENT.COATED TAB 75MG*             0.3333          2026-08-01              24.55 2025-01-15 19:23:01.530
+     65712  65712              جاراميسين 80 مجم 3 امبول 40.5ج               GARAMYCIN 80 MG  3 AMP 40.5le             0.6667          2026-10-01              24.30 2025-02-27 21:32:58.633
+     83688  83662            دايلاترول 25 مجم 30 قرص سعر جديد                   DILATROL 25 MG 30 TAB N.P             0.6667          2026-06-01              22.72 2026-03-06 20:12:33.000
+     41310  41310                    بارامول 500 مجم 20 اقراص                   PARAMOL  500  MG  20  TAB             1.5000          2025-12-01              20.79 2024-05-23 12:24:41.033
+     80313  80266                      اكوا بلاس 100 ملل شراب                     AQUA PLUS  100 ML SYRUP             1.0000          2025-05-01              19.20 2024-02-27 17:43:46.537
+     76785  76764                      فبيوريك 40 مل 10 اقراص                        FEBURIC 40 ML 10 TAB             1.0000          2026-07-01              17.33 2025-03-29 22:08:18.603
+     65347  65347                    سباسكولون 50مجم  30 قرص@                     SPASCOLON 50 MG 30 TAB@             0.6667          2024-12-01              16.46 2024-08-20 13:29:05.127
+     65775  65775               ROSITOR 20 MG  14TAB سعر قديم              ROSITOR 20 MG  14TAB OLD PRICE             0.5000          2025-01-01              15.75 2025-08-16 21:39:19.367
+     67629  67628                 سافيبليد 500 مج/5 مل امبول@                  SAVIBLEED 500 MG/5 ML AMP@             0.4000          2025-03-01               9.99 2025-04-01 21:31:33.940
+     77381  77358                               ميجافين 30قرص                               MEGAFEN 30TAB             0.3333          2026-02-01               5.76 2025-11-01 21:20:59.610
+
+4. DEAD STOCK (>180D UNSOLD, NON-EXPIRED) (0)
+None.
