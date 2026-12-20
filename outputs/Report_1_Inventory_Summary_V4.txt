@@ -1,0 +1,152 @@
+GENIUS PHARMACY ERP — REPORT 1: PHYSICAL INVENTORY BIRD'S-EYE VIEW (V4.0 — e-Plus 13.0.92)
+As-Of Date: 2026-12-16 (Latest Sale: 2026-12-16 09:19:24.447000) | Generated: 2026-12-20 02:04
+Name Decryption Coverage: 5,123 / 5,123 active batches
+==================================================================================================
+
+1. STRICT STORE SEPARATION TOTALS (REAL BATCH COST VS. MOVING AVG)
+ sto_id       store_name  distinct_skus  active_batches  total_boxes  real_cost_value  avg_cost_value  cost_drift_real_minus_avg  retail_value  potential_gross_profit           ownership_role  gross_margin_pct
+   47.0 صيدلية نبيل كمال           3407            4976   15975.8634        991549.24       991555.22                      -5.98    1365790.81               374241.57     PHARMACY_OWNED_ASSET             27.40
+   48.0      تحت التصريف            140             147     568.6733         99116.52        97616.10                    1500.42     123515.75                24399.23 CONSIGNMENT_VENDOR_OWNED             19.75
+
+2. EXPIRY RISK BREAKDOWN (BY STORE)
+ sto_id       store_name       expiry_bucket  batches      boxes  real_cost_value  avg_cost_value  retail_value
+   47.0 صيدلية نبيل كمال           1_EXPIRED      205   323.6102         24595.60        25087.95      33614.33
+   47.0 صيدلية نبيل كمال    2_EXPIRING_0_90D      114   239.1501         18860.40        18464.84      25330.96
+   47.0 صيدلية نبيل كمال  3_EXPIRING_91_180D      152   215.5767         23456.65        23398.91      31303.66
+   47.0 صيدلية نبيل كمال 4_EXPIRING_181_365D      563  1038.3941        103186.80       102832.87     139340.48
+   47.0 صيدلية نبيل كمال     5_SAFE_OVER_1YR     3763 10403.6079        769226.06       764443.26    1042328.61
+   47.0 صيدلية نبيل كمال    6_NO_EXPIRY_DATE      179  3755.5244         52223.73        57327.39      93872.77
+   48.0      تحت التصريف           1_EXPIRED       34    90.1733         14007.31        14084.51      18305.25
+   48.0      تحت التصريف    2_EXPIRING_0_90D        8    36.0000         36027.78        34687.08      41818.00
+   48.0      تحت التصريف  3_EXPIRING_91_180D        8    14.5000          1973.18         1973.18       2554.50
+   48.0      تحت التصريف 4_EXPIRING_181_365D       27   109.5000         10870.20        10843.42      14013.00
+   48.0      تحت التصريف     5_SAFE_OVER_1YR       70   318.5000         36238.05        36027.91      46825.00
+
+3. DEAD STOCK & MOVEMENT VELOCITY BREAKDOWN (BY STORE)
+ sto_id       store_name            movement_bucket  distinct_skus  batches      boxes  real_cost_value  avg_cost_value  retail_value
+   47.0 صيدلية نبيل كمال           1_DEAD_365D_PLUS            287      324   605.3136         49192.63        48969.56      66668.67
+   47.0 صيدلية نبيل كمال          1_DEAD_NEVER_SOLD            157      160   278.3334         27139.12        26847.55      36296.95
+   47.0 صيدلية نبيل كمال            2_DEAD_181_365D            221      277   577.0002         45007.39        44925.77      60049.99
+   47.0 صيدلية نبيل كمال    3_SLOW_OVERSTOCK_GT180D            414      729  3335.9184        171761.27       173674.12     245756.62
+   47.0 صيدلية نبيل كمال           4_HEALTHY_ACTIVE           2271     3425 11049.2978        682598.12       681421.32     935835.08
+   47.0 صيدلية نبيل كمال 5_NEW_ARRIVAL_UNSOLD_LT90D             57       61   130.0000         15850.71        15716.90      21183.50
+   48.0      تحت التصريف           1_DEAD_365D_PLUS             15       15    27.6700          2899.05         2968.71       3975.00
+   48.0      تحت التصريف          1_DEAD_NEVER_SOLD             40       41   122.0033         12504.83        12444.45      16454.25
+   48.0      تحت التصريف            2_DEAD_181_365D             11       12    44.0000          4343.08         3877.17       5110.00
+   48.0      تحت التصريف    3_SLOW_OVERSTOCK_GT180D             20       23   141.5000         13018.71        12952.38      17068.00
+   48.0      تحت التصريف           4_HEALTHY_ACTIVE             51       53   213.5000         62815.85        61830.39      76608.50
+   48.0      تحت التصريف 5_NEW_ARRIVAL_UNSOLD_LT90D              3        3    20.0000          3535.00         3543.00       4300.00
+
+4. COST PROVENANCE AUDIT (WHERE REAL BATCH COST CAME FROM)
+ sto_id real_cost_source  batches  real_cost_value
+   47.0     FALLBACK_AVG        1            50.00
+   47.0     OPENING_COST      160         30220.04
+   47.0 PURCHASE_INVOICE     4815        961279.20
+   48.0     OPENING_COST       12          3137.46
+   48.0 PURCHASE_INVOICE      135         95979.06
+
+5. TOP 15 STORE 47 EXPIRED / EXPIRING 0-90D BATCHES (BY REAL COST)
+ itm_id                     itm_name_ar  c_id  boxes_on_hand expiry_date expiry_bucket  real_cost_value             vendor_name
+65434.0       SPASMOPINAVER 100MG 30TAB   1.0         3.6667  2024-01-01     1_EXPIRED            98.99 رصيد إفتتاحي / غير محدد
+29534.0        كوزموفير 50 مجم 5 امبولة   1.0         1.0000  2024-01-01     1_EXPIRED            87.61 رصيد إفتتاحي / غير محدد
+59266.0            ريفاروسبير 10م 20قرص   1.0         0.5000  2024-01-01     1_EXPIRED            78.40 رصيد إفتتاحي / غير محدد
+66843.0   NEUROPATEX 600 MG 20 CAP 86LE   1.0         1.0000  2024-01-01     1_EXPIRED            64.78 رصيد إفتتاحي / غير محدد
+84033.0                كبريت 30 جم مرهم   1.0         9.0000  2024-01-01     1_EXPIRED            32.89 رصيد إفتتاحي / غير محدد
+75904.0        INFINITY AKREN SOAP 100G   1.0         1.0000  2024-01-01     1_EXPIRED            27.20 رصيد إفتتاحي / غير محدد
+80777.0  الاربيك 20 مجم 20 قرص سعر جديد   1.0         0.5000  2024-01-01     1_EXPIRED            26.25 رصيد إفتتاحي / غير محدد
+66081.0       SPASMOPINAVER 50MG 30TAB@   1.0         0.6667  2024-01-01     1_EXPIRED            14.25 رصيد إفتتاحي / غير محدد
+68661.0                 EBATRIX SHAMPOO   1.0         1.0000  2024-02-01     1_EXPIRED            58.95 رصيد إفتتاحي / غير محدد
+80169.0          اندوجونيم سراب 100 ملل   1.0         1.0000  2024-02-01     1_EXPIRED            23.16 رصيد إفتتاحي / غير محدد
+59255.0        كارديوتيمايد 5 مج 20 قرص   1.0         1.0000  2024-02-01     1_EXPIRED            12.00 رصيد إفتتاحي / غير محدد
+83067.0 ELEVIT PREGNANCY 30TAB سعر جديد   1.0         2.0000  2024-03-01     1_EXPIRED           624.92 رصيد إفتتاحي / غير محدد
+59822.0       اريببريكس  30مجم  20اقراص   1.0         2.0000  2024-03-01     1_EXPIRED           256.00 رصيد إفتتاحي / غير محدد
+76831.0               اوفتاتروف 2.5 ملل   1.0         2.0000  2024-03-01     1_EXPIRED            90.00 رصيد إفتتاحي / غير محدد
+67654.0         STOMIGAS 20  MG 20 CAP@   1.0         0.5000  2024-03-01     1_EXPIRED            20.25 رصيد إفتتاحي / غير محدد
+
+6. TOP 15 STORE 47 DEAD / SLOW-OVERSTOCK SKUS (BY REAL COST)
+ itm_id                              itm_name_ar  movement_bucket  boxes_on_hand last_sale_date  days_since_last_sale  item_sold_180d  real_cost_value
+61817.0 موفيبريب مسحوق لاعداد محلول عن طريق الفم 1_DEAD_365D_PLUS            4.5     2025-12-12                 369.0             0.0          1420.65
+85181.0                  empacoza 10mg 30tab 240 1_DEAD_365D_PLUS            7.0     2025-10-30                 412.0             0.0          1248.00
+73926.0                    نيبيوليزر بيدو ايطالي 1_DEAD_365D_PLUS            1.0     2025-05-23                 572.0             0.0           978.13
+83553.0                      geoprost tabs 30TAB 1_DEAD_365D_PLUS            3.0     2025-02-18                 666.0             0.0           840.00
+82661.0        تنسوبليرون 50 مجم 20 قرص سعر جديد 1_DEAD_365D_PLUS            3.0     2024-02-02                1048.0             0.0           786.56
+58470.0                     بيبريدين 20مج 30 قرص 1_DEAD_365D_PLUS           20.0     2025-10-31                 411.0             0.0           780.00
+68907.0                   زانوكسيبان 15مجم 50قرص 1_DEAD_365D_PLUS            2.0     2025-01-14                 701.0             0.0           759.24
+65717.0                     كيبرا 500مجم@ 30 قرص 1_DEAD_365D_PLUS            2.0     2025-05-01                 594.0             0.0           744.00
+84860.0                        COVAPRAVIR 40 CAP 1_DEAD_365D_PLUS            3.0     2025-09-08                 464.0             0.0           720.00
+83713.0                      كال ماج جوينت اقراص 1_DEAD_365D_PLUS            4.0     2025-11-03                 408.0             0.0           710.40
+74916.0           SYNJARDY 12.5MG/1000 MG 60 TAB 1_DEAD_365D_PLUS            1.0     2025-12-03                 378.0             0.0           696.00
+84837.0                 BG ACNE PRONE SKIN CREAM 1_DEAD_365D_PLUS            3.0     2025-08-29                 474.0             0.0           684.93
+85035.0                          CARESENS System 1_DEAD_365D_PLUS            2.0     2025-12-01                 380.0             0.0           649.94
+74900.0                RENU  MULTI  SOL 360  ML* 1_DEAD_365D_PLUS            1.0     2024-08-05                 863.0             0.0           633.60
+80639.0               lipocomb  20mg/10mg 30caps 1_DEAD_365D_PLUS            1.0     2025-10-18                 424.0             0.0           574.20
+
+7. STORE 47 REORDER ALERTS (TOTAL FLAGGED: 168, SHOWING TOP 15)
+ itm_id                                itm_name_ar           stock_alert  boxes_on_hand  item_sold_30d  item_sold_90d  days_of_supply_90d_vel  real_cost_value
+84525.0                      oplex-n syrup 125ml @ CRITICAL_LT_7D_SUPPLY         2.0000          49.00         127.00                     1.4            38.44
+66162.0                   ماكسيليز شراب  125مل 57ج CRITICAL_LT_7D_SUPPLY         1.0000          12.00          39.00                     2.3            44.05
+84001.0                       HEALTHY 15CM BANDAGE CRITICAL_LT_7D_SUPPLY         1.0000          15.00          39.00                     2.3            18.79
+85396.0                    trental 400 sr20tab 128 CRITICAL_LT_7D_SUPPLY         0.5000           5.50          18.50                     2.4            48.64
+75763.0 OXYMET 0.05 % - 15ML  DROPS ADULT سعر قديم CRITICAL_LT_7D_SUPPLY         1.0000           7.00          29.00                     3.1             9.60
+85712.0                    pharofen 75 mg ampoules CRITICAL_LT_7D_SUPPLY         0.7500           0.25          20.25                     3.3            23.76
+84179.0                                بستليه زورو CRITICAL_LT_7D_SUPPLY       101.0000        1039.00        2615.00                     3.5            57.67
+75952.0              ديكساميثازون 5 امبول سعر جديد CRITICAL_LT_7D_SUPPLY         0.2000           1.00           5.00                     3.6             7.80
+82892.0          بانادول داي كولد&فلو 24كبسولة 76ج CRITICAL_LT_7D_SUPPLY         2.0000          17.50          42.00                     4.3           104.74
+22214.0              توبـرادكـــس مرهم عين 3.5 مجم CRITICAL_LT_7D_SUPPLY         2.0000           9.00          42.00                     4.3           102.06
+63719.0    GALVUS MET 50 MG/1000MG 30 TAB سعر جديد CRITICAL_LT_7D_SUPPLY         0.3333           2.67           7.00                     4.3            88.40
+80996.0 METHYLTECHNO 1000 MCG 30  ORAL FILMS 135LE CRITICAL_LT_7D_SUPPLY         4.0000          24.00          82.00                     4.4           411.88
+37845.0                     HEALTHY رباط ضاغط 10سم CRITICAL_LT_7D_SUPPLY         4.0000          24.00          77.00                     4.7            50.11
+34203.0                     نازوستوب نقط للانف 20ج CRITICAL_LT_7D_SUPPLY         3.0000          30.00          58.00                     4.7            44.80
+37822.0             يوريفين 5 جم 10 كيس (سعر جديد) CRITICAL_LT_7D_SUPPLY         6.0000          37.00         112.00                     4.8           130.82
+
+8. TOP 15 STORE 48 CONSIGNMENT BATCHES (VENDOR-OWNED — BY REAL COST)
+ itm_id                     itm_name_ar             vendor_name  boxes_on_hand expiry_date  item_sold_90d  real_cost_value            movement_bucket
+84079.0        OPTIVISC SINGLE 90MG/3ML                 سينكروم           13.0  2027-03-01           26.0         33366.67           4_HEALTHY_ACTIVE
+85470.0          dh green coffee 30 cap               دكتور هلث           20.0  2026-12-01            0.0          6240.00           4_HEALTHY_ACTIVE
+85468.0              green herbs 20 cap               دكتور هلث            8.0  2028-07-01           28.5          1920.00           4_HEALTHY_ACTIVE
+85717.0                 LINGOSTA 30 TAB                بيو تريم            5.0  2028-07-01            0.0          1700.00 5_NEW_ARRIVAL_UNSOLD_LT90D
+85229.0             DALOLIFE 10 SACHETS            شركة سيف ليف           17.0  2028-07-01            3.0          1632.00    3_SLOW_OVERSTOCK_GT180D
+84640.0 PROOUT HAIR TONIC 5 AMP / 10 ML                  Jacoub            3.0  2028-02-01            8.0          1620.00           4_HEALTHY_ACTIVE
+85220.0                famferrin 30 cap             شركه تريندي            7.0  2026-09-01            0.0          1496.25          1_DEAD_NEVER_SOLD
+84135.0           NOVOMED SCAR GEL 60GM رصيد إفتتاحي / غير محدد            5.0  2024-09-01            0.0          1421.63          1_DEAD_NEVER_SOLD
+85223.0                     EPISCAR GEL                اى سى جى            4.0  2028-01-01            0.0          1350.00           4_HEALTHY_ACTIVE
+81166.0                رينو كين جيل 60ج                  Jacoub            8.0  2028-02-01           20.0          1344.00           4_HEALTHY_ACTIVE
+85506.0               CANTI COLIN SYRUP            شركة سيف ليف            8.0  2027-10-01            2.0          1280.00    3_SLOW_OVERSTOCK_GT180D
+85697.0                 pura key 30 cap                بيو تريم            5.0  2028-05-01            0.0          1275.00 5_NEW_ARRIVAL_UNSOLD_LT90D
+85659.0            TETRA TRYPSIN 10 TAB          شركة تترا فارم           13.0  2028-09-01           46.0          1121.25           4_HEALTHY_ACTIVE
+83973.0          FOLRIEEN ANTI DANDRUFF       شركة سالوتى فارما            4.0  2029-01-01            0.0           960.00           4_HEALTHY_ACTIVE
+85688.0                    MOSCOW CAEAM          شركة تترا فارم           11.0  2029-08-01           14.0           907.50           4_HEALTHY_ACTIVE
+
+9. TOP 10 SCIENTIFIC GROUPS & COMPANIES IN STORE 47 (BY REAL COST)
+              scientific_group  skus     boxes  real_cost_value  retail_value
+     Allergic Rhinit/Sinusitis  1376 8398.8692        417773.69     594590.24
+                           NaN   341  981.6034        100425.09     135776.95
+                   Anti-Biotic   149  632.0733         45300.84      60936.47
+            Anti-Hypertensives    73  218.8271         17985.82      24466.10
+           Vitamins & Minerals    42  136.8110         17054.65      22792.60
+               Ulcer Treatment    45  132.7633         16905.19      23251.42
+                      Vitamins    49  207.6334         14565.56      19844.60
+Anti-Epileptic/Anti-Convulsant    43  132.7366         11750.38      15470.30
+ Anti-Histaminic/Anti-Allergic    59  269.9967         11642.21      15830.69
+  Anti-Psycotics/Schisophrenia    41  119.8365         11589.91      14725.33
+
+        company_name  skus     boxes  real_cost_value  retail_value
+            2 جلاكسو  1040 4450.6720        339438.93     467349.88
+  التفاصيل غير متاحه   133 2283.9416         34153.72      57605.69
+             نوفارتس    53  166.8031         26676.04      33918.77
+          امــــــون    93  429.8333         22879.80      31718.00
+        استرا زينيكا    35  111.0800         21218.82      26696.12
+          ايفا فارما    47  142.2768         15968.58      21570.24
+            مينافارم    17  112.3300         14913.98      20088.83
+             ماركريل    56  169.1300         14187.78      19708.76
+            كيميفارم    56  197.1708         13596.85      18898.17
+جلوبال نابى جى ان بى    61  216.0284         13071.65      18327.13
+
+10. UNIT, COST & ORPHAN WATCHDOG ROWS FLAGGED: 6
+ sto_id  itm_id  c_id                                 itm_name_ar batch_origin_flag  small_units_per_box  boxes_on_hand  real_box_cost  catalog_box_sell  real_cost_value
+   47.0 84039.0   1.0                                بلاستر اصابع                 A               1000.0       319.0000         0.2529               0.4            80.67
+   47.0 84179.0  13.0                                 بستليه زورو                 A                100.0       101.0000         0.5710               1.0            57.67
+   47.0 84096.0   1.0                            IROTOBIN 30 CAPS             NO_IC                  3.0         0.6667        75.0000              75.0            50.00
+   47.0 38768.0   1.0 COMFORT اصابع جلد بلاستيك كمفورت - 100 قطعة                 B                100.0       158.0000         0.1600               1.0            25.28
+   47.0 84354.0   7.0                      STRAKOPINA 2.5 MG FREE                 A                  1.0         2.0000         0.0000               0.1             0.00
+   48.0 84439.0   1.0                          VADOX VAGINAL WASH                 A                  1.0         9.0000        95.7473              55.0           861.73
