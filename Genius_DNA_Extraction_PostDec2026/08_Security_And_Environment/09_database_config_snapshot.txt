@@ -1,0 +1,50 @@
+
+### dbo.Sys_setting (1 rows)
+    barcode_name barcode_tel barcode_tel_prefix barcode_currency barcode_itm_name_lang         rec_name                  rec_tel                                                        rec_footer                  rec_header                   rec_loc com_name  rec_print  ret_days_No  max_no_in_sql_stmt  auto_refresh_pending_bill                      x1                      x2  edit_ven_credit  edit_cust_credit  return_freeze  rec_print_logo                      rec_logo  rec_min_value  bnk_days_no  rpt_days_no  shortage_days_no      type_password  has_replication sec_insert_uid sec_insert_date sec_update_uid         sec_update_date  rec_group_items  shift_change_warn  stock_avg_cost        last_maintain_dt  stock_avg_cost_all_internal  pur_extra_disc_update_stock  prevent_expired_sales  LastScriptId     last_month_close_dt  extra_chk  fin_cost_center rec_name_2  sys_def_delivery_fees  cont_ret_days  UpdatedDatabase NeedPackage Latestversion store_trans_report_message
+صيدلية نبيل كمال    22575016                Tel              L.E                     1 صيدلية نبيل كمال 01203238398 - 0222575016 قبول المرتجعات خلال 14 يوم.\r\nالادوية الثلاجه لاترد و لا تستبدل. مع تمنياتنا بالشفاء العاجل. 37 ش سليم الاول - الزيتون     None          0           30                 999                         20 2026-12-04 18:18:38.610 2026-12-16 09:19:53.473                1                 1              0               0 <HEX_BLOB:582499B:0xFFD8FFE1>            1.0           30          120                30 <REDACTED_BIN:50B>                0              1            None              1 2026-09-01 14:29:59.740                1                  1               1 2026-10-21 15:31:14.120                            1                            1                      1          9104 2026-12-01 08:06:59.480          1                0                               0.0              0           9104.0        None          None                       None
+
+
+### dbo.sys_params (11 rows)
+sp_section              sp_name sp_value                                    sp_desc sp_def_value  sp_enabled sp_control      sp_create_date sp_update_uid          sp_update_time
+  Accounts     AllowCenteralPay        0                         Allow Centeral Pay            0       False   CheckBox 2023-05-28 19:20:00          None                     NaT
+ Customers CalculatedCustCredit        0 Get Customer Current Credit by Calculation            0        True        NaN 2023-05-28 18:05:00          None                     NaT
+   DistSys             CustCode        0                                    DistSys            0       False        NaN 2023-01-30 09:06:00          None 2023-11-15 09:37:53.950
+   DistSys               CustId        0                                    DistSys            0       False        NaN 2023-01-30 09:06:00          None 2023-11-15 09:37:53.950
+   DistSys           DCVendorId        0                                    DistSys            0       False        NaN 2023-01-30 09:06:00          None 2023-11-15 09:37:53.950
+   DistSys              Enabled        0                                    DistSys            0       False        NaN 2023-01-30 09:06:00          None 2023-11-15 09:37:53.933
+   DistSys                 isDC        1                                    DistSys            1       False        NaN 2023-01-30 09:06:00          None 2023-11-15 09:37:53.950
+   General            BatchText   تشغيلة              Batch number description text       تشغيلة        True        NaN 2023-05-28 17:48:00          None                     NaT
+   General         BusinessName   صيدلية                          set Business Type       صيدلية        True        NaN 2023-05-28 17:48:00          None                     NaT
+   General         BusinessType        0                          set Business Type            0        True        NaN 2023-05-28 17:48:00          None                     NaT
+     sales showMedicalInsDialog        1              Show Medical Insurance Dialog            1       False   CheckBox 2023-05-28 17:48:00          None                     NaT
+
+
+### dbo.s_sto (1 rows)
+ ss_id             ss_pwd  ss_each_form ss_hot_key  ss_months_before_expiry  ss_show_protected_stores_in_report  ss_def_sell_sto  ss_def_pur_sto  ss_def_pur_bonus_save  ss_chk_expire_on_pur sec_insert_uid         sec_insert_date sec_update_uid         sec_update_date  ss_pur_tax_calc  ss_pur_allow_user_modify  ss_pend_affect_stk
+   1.0 <REDACTED_BIN:50B>             0          H                      100                                   1             47.0            47.0                      0                     1              8 2023-12-24 09:01:18.290              8 2023-12-24 09:01:18.290                1                         1                   0
+
+
+### dbo.Ph_info (1 rows)
+ ph_id       ph_name_ar           ph_name_en      ph_tel ph_owner ph_gm_name ph_owner_tel ph_owner_mobile ph_gm_tel ph_gm_mobile ph_loc ph_owner_address ph_gm_address ph_code ph_comm_no ph_taxcard_no ph_win_name ph_win_password sec_insert_uid         sec_insert_date sec_update_uid         sec_update_date ph_license_num
+   1.0 صيدلية نبيل كمال Nabil Kamal Pharmacy 02-22575016                                                                                                                     1                                 None            None           None 2007-06-19 12:48:07.640           None 2007-06-19 12:48:07.640               
+
+
+### dbo.Backup_Jobs (1 rows)
+ bj_id bj_name     bj_backup_path bj_active bj_enabled                 bj_job_id sec_insert_uid         sec_insert_date sec_update_uid         sec_update_date at_time every_int no_of_dayes
+   4.0       1 D:\Bconnect\Backup         1          1 <HEX_BLOB:16B:0x2A755B9A>           None 2026-12-04 18:19:58.753           None 2026-12-04 18:19:58.753    None      None        None
+
+
+### dbo.b2b_settings (1 rows)
+ branch_id  branch         sec_insert_date sec_insert_uid sec_update_uid         sec_update_date last_update_date ven_id last_ucp_update
+         1 shoubra 2020-06-03 09:20:50.403           None           None 2023-01-30 09:18:23.760             None   None            None
+
+
+### dbo.TaxesSetting (1 rows)
+ Id taxno ClientId ClientSecret activity_code eta_url
+  1  None     None         None          None    None
+
+
+### dbo.Store (2 rows)
+ sto_id sto_code      sto_name_ar sto_name_en  sto_mgr_id sto_loc sto_tel activated sto_sec       sto_password  sto_replicate      sto_last_replicate      sto_ip1 sto_ip2 sto_ip3 sto_ip4 sec_insert_uid         sec_insert_date sec_update_uid         sec_update_date  sto_sth_id  sto_pth_id  sto_ibh_id sto_rsales_date           sto_rpur_date  sto_main_branch  sto_rf_notices_id  sto_rf_notices_causes_id  sto_last_rep_id  sto_last_replicate2  sto_shift_chng_id  sto_toh_id  sto_acc_id  sto_fah_id  sto_ShortageDaysNo  sto_shift_chng_d_id sto_last_stock_check sto_last_send sto_last_receive sto_last_bills_repl sto_parent sto_gln_code
+   47.0        1 صيدلية نبيل كمال                     1.0                         1       0 <REDACTED_BIN:50B>              1 2020-06-22 11:52:44.247 26.68.66.226    None    None    None              1 2011-12-29 11:39:13.340              8 2023-12-24 09:02:40.117         0.0         0.0         0.0      2019-11-01 2020-06-22 11:52:44.247                1                0.0                       5.0              0.0         40904.485571                0.0         0.0       224.0         0.0                  30                    0                 None          None             None                None       None         None
+   48.0        9      تحت التصريف                     1.0                         1       0 <REDACTED_BIN:50B>              1 2020-06-22 11:52:44.247      0.0.0.0    None    None    None              1 2012-11-21 23:14:32.013              1 2023-12-28 12:00:16.443         0.0         0.0         0.0      2019-11-01 2020-06-22 11:52:44.247                0                0.0                       5.0              0.0         41232.968426                0.0         0.0         NaN         0.0                  30                    0                 None          None             None                None       None         None

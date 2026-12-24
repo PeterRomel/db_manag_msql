@@ -1,0 +1,242 @@
+GENIUS PHARMACY ERP — COLUMN-BASED CLUSTER PATTERN GROUPING
+As-Of Date: 2026-12-16 | Generated: 2026-12-20 11:11
+============================================================================================
+
+1. PRIMARY WORKFLOW PATTERNS SUMMARY
+                     primary_pattern  cluster_count  item_rows  s47_boxes  s48_boxes  s47_expired_boxes  s47_real_cost_val  s48_real_cost_val  near_exp_clusters  dead_restocked_2026_cnt
+           1_TYPO_OR_PROMO_COMPANION              3          6     212.01        0.0               0.00            2669.56                0.0                  0                        0
+         2_EXPIRED_STOCK_ON_ONE_CODE             29         59     133.28        0.0              30.84            9108.09                0.0                  3                        3
+      3A_SAME_PRICE_BOTH_ACTIVE_2026             11         22     101.17        0.0               0.00            6963.96                0.0                  0                        0
+  3B_SAME_PRICE_ONE_STALE_OR_0_SALES              6         12      34.63        0.0               0.00            2230.50                0.0                  1                        1
+              3C_SAME_PRICE_ALL_DEAD              1          2       8.00        0.0               0.00             141.27                0.0                  0                        1
+  4_BATCH_SELL_OR_REPRICING_CONFLICT             10         20      61.83        0.0               0.00            2706.11                0.0                  1                        2
+       5_BROKEN_UNIT_FACTOR_MISMATCH             10         22      70.66        0.0               0.00            6254.21                0.0                  2                        1
+    6_DISTINCT_PACK_BARCODE_VARIANTS             24         55     199.46        0.0               0.00           17186.15                0.0                  2                        2
+        7_ALL_CODES_DEAD_OR_STAGNANT              3          7      13.00        0.0               0.00             436.07                0.0                  0                        0
+8_PRICE_SPLIT_ONE_DEAD_OR_NEW_0_SALE             42         87     228.51        0.0               0.00           17525.53                0.0                  4                       14
+    9_ACTIVE_MULTI_PRICE_SHELF_TIERS             34         69     394.52       10.0               0.00           24599.94              560.0                  1                        0
+                   9_SINGLETON_ENTRY              2          2       6.67        0.0               0.00             760.16                0.0                  0                        0
+
+2. SECONDARY / OVERLAPPING RISK FLAGS ACROSS ALL 175 CLUSTERS
+                                     Secondary_Flag  Cluster_Count  Related_Real_Cost_LE
+          Any Expired Stock (s47_expired_boxes > 0)             29               9108.09
+            Near Expiry <= 90d (2026-12 to 2027-03)             14               6169.29
+Same or Near-Same Price (spread <= 1.5, excl promo)             19               9806.56
+                       Batch Selling-Price Mismatch             10               3045.02
+                        Broken Unit Factor Mismatch             14               9067.18
+            Dead Code (>180d) Yet Purchased in 2026             24              11229.49
+                       Store 48 Consignment Overlap              7                560.00
+          Includes Individuals (افراد) Buyback Code             12               6271.72
+
+3. CLUSTER DIRECTORY BY PATTERN
+
+--- 1_TYPO_OR_PROMO_COMPANION (3 clusters | S47 Cost: 2,669.56 L.E.) ---
+ cluster_id input_orders  input_codes prices_list units_list  s47_boxes  s47_expired_boxes  s47_real_cost_val      secondary_tags
+        128      261-262 76810, 84365  444.0, 0.1       3, 1       5.00                0.0             994.35  BROKEN_UNIT_FACTOR
+        129      263-264 82214, 84938  444.0, 0.1       3, 1       6.01                0.0            1222.96  BROKEN_UNIT_FACTOR
+        130      265-266      SS, 5ss         3.0          1     201.00                0.0             452.25 BATCH_SELL_MISMATCH
+
+--- 2_EXPIRED_STOCK_ON_ONE_CODE (29 clusters | S47 Cost: 9,108.09 L.E.) ---
+ cluster_id input_orders         input_codes         prices_list units_list  s47_boxes  s47_expired_boxes  s47_real_cost_val                                                                         secondary_tags
+          1          1-2        30991, 64994         180.0, 79.5       3, 3       2.67               1.00             302.19                                                        EXPIRED_BATCH | NEAR_EXPIRY_90D
+          5         9-10        80313, 65591          30.0, 45.0       1, 1       3.00               1.00              77.70                                                                          EXPIRED_BATCH
+         12        23-24        76813, 85155          46.0, 70.0       2, 2       9.00               1.00             446.65                                                                          EXPIRED_BATCH
+         16        31-32        43114, 67195        104.0, 104.0       1, 1       6.90               1.00             470.83                              EXPIRED_BATCH | NEAR_EXPIRY_90D | SAME_OR_NEAR_SAME_PRICE
+         18        35-36        84495, 76851         120.0, 82.5       3, 3       4.67               0.67             386.15                                                                          EXPIRED_BATCH
+         26        51-52        57919, 83688          75.0, 52.5       3, 3       4.33               0.67             222.47                          EXPIRED_BATCH | DEAD_CODE_RESTOCKED_2026 | AFRAD_BARGAIN_TIER
+         28        55-56        59071, 66076        73.25, 102.0       3, 3       5.00               1.00             355.81                                                                          EXPIRED_BATCH
+         30        59-60        82114, 80971          20.0, 39.0       1, 1       4.00               3.00              75.60                                               EXPIRED_BATCH | DEAD_CODE_RESTOCKED_2026
+         32        63-64        76868, 85188        180.0, 240.0       3, 2       8.67               1.00            1391.90 EXPIRED_BATCH | PROPORTIONAL_PACK_SIZE | DEAD_CODE_RESTOCKED_2026 | AFRAD_BARGAIN_TIER
+         36        71-72        63864, 84884          33.0, 51.0       3, 3       4.00               0.33             131.06                                                                          EXPIRED_BATCH
+         37        73-74        59111, 69780        262.0, 200.0       3, 3       1.67               0.33             278.41                                                                          EXPIRED_BATCH
+         39        77-78        65712, 82703          40.5, 60.0       3, 3       3.67               0.67             165.60                                                                          EXPIRED_BATCH
+         42        83-84        79479, 83713        225.0, 357.0       3, 3       2.00               1.00             422.22                                                                          EXPIRED_BATCH
+         49        97-98        38191, 83950         55.0, 100.0       5, 5       6.00               0.60             440.80                                                        EXPIRED_BATCH | NEAR_EXPIRY_90D
+         58      115-116        51482, 65451          37.0, 54.0       2, 2       3.00               1.00             115.94                                                                          EXPIRED_BATCH
+         59      117-118        58690, 65072         76.5, 105.0       3, 3       3.00               0.67             218.54                                                                          EXPIRED_BATCH
+         61      121-122        43647, 77381          60.0, 39.0       3, 3       4.67               0.33             172.16                                                                          EXPIRED_BATCH
+         73      146-147        41310, 66559          18.0, 38.0       2, 2       4.50               1.50              90.27                                                                          EXPIRED_BATCH
+         80      160-161        59266, 84598        210.0, 254.0       2, 2       3.50               0.50             621.11                                                    EXPIRED_BATCH | BATCH_SELL_MISMATCH
+         81      162-163        82946, 65775          80.0, 58.0       2, 2       3.50               0.50             194.15                                                                          EXPIRED_BATCH
+         83      166-167        60491, 67629         60.0, 33.75       5, 5       1.20               0.40              44.99                                                                          EXPIRED_BATCH
+         90      180-181        57608, 65347         84.0, 42.75       3, 3       4.33               0.67             228.14                                                    EXPIRED_BATCH | VENDOR_QUOTE_HIGHER
+         91      182-183        82363, 69454         123.0, 93.0       3, 3       4.33               0.67             379.01                                                                          EXPIRED_BATCH
+         94      188-189        64344, 21949          52.0, 76.0       1, 1       5.00               1.00             264.88                                                                          EXPIRED_BATCH
+        100      200-201        58858, 64110        126.0, 108.0       3, 3       3.33               0.33             303.23                                                                          EXPIRED_BATCH
+        116      235-236        66790, 48147          17.5, 27.0       1, 1      17.00               6.00             301.16                                                     EXPIRED_BATCH | AFRAD_BARGAIN_TIER
+        118      239-240        76785, 85272          29.0, 76.0       1, 2       3.00               1.00             125.64                            EXPIRED_BATCH | PROPORTIONAL_PACK_SIZE | AFRAD_BARGAIN_TIER
+        144      294-296 36106, 59822, 84888 162.0, 160.0, 318.0    3, 2, 3       5.67               2.00             788.50                                                 EXPIRED_BATCH | PROPORTIONAL_PACK_SIZE
+        169      349-350        55355, 51415         50.0, 109.5       2, 3       1.67               1.00              92.98                                                     EXPIRED_BATCH | BROKEN_UNIT_FACTOR
+
+--- 3A_SAME_PRICE_BOTH_ACTIVE_2026 (11 clusters | S47 Cost: 6,963.96 L.E.) ---
+ cluster_id input_orders  input_codes  prices_list units_list  s47_boxes  s47_expired_boxes  s47_real_cost_val                               secondary_tags
+          2          3-4 85360, 85370   53.0, 53.0       1, 1       2.00                0.0              77.91                      SAME_OR_NEAR_SAME_PRICE
+          6        11-12 64369, 52778 120.0, 120.0       2, 2       7.00                0.0             611.70                      SAME_OR_NEAR_SAME_PRICE
+          9        17-18 55372, 79167   69.0, 69.0       6, 6       5.67                0.0             311.39                      SAME_OR_NEAR_SAME_PRICE
+         41        81-82 85488, 80903 189.0, 189.0       1, 1       3.00                0.0             430.87                      SAME_OR_NEAR_SAME_PRICE
+         76      152-153 85056, 48315 246.0, 246.0       6, 6       5.17                0.0             980.61                      SAME_OR_NEAR_SAME_PRICE
+         95      190-191 84986, 62112 114.0, 114.0       1, 1       5.00                0.0             415.85                      SAME_OR_NEAR_SAME_PRICE
+        103      206-207 84945, 84471 138.0, 138.0       2, 2       5.00                0.0             456.17 SAME_OR_NEAR_SAME_PRICE | AFRAD_BARGAIN_TIER
+        105      210-211 35331, 85319   34.0, 34.0       1, 1      36.00                0.0             905.24                      SAME_OR_NEAR_SAME_PRICE
+        110      222-223 78905, 64144   69.0, 69.0       1, 1       4.00                0.0             198.55                      SAME_OR_NEAR_SAME_PRICE
+        146      299-300 63731, 84172   35.0, 35.0       1, 1      21.00                0.0             583.01                      SAME_OR_NEAR_SAME_PRICE
+        156      321-322 82721, 84838 357.0, 357.0       3, 3       7.33                0.0            1992.66                      SAME_OR_NEAR_SAME_PRICE
+
+--- 3B_SAME_PRICE_ONE_STALE_OR_0_SALES (6 clusters | S47 Cost: 2,230.50 L.E.) ---
+ cluster_id input_orders  input_codes  prices_list units_list  s47_boxes  s47_expired_boxes  s47_real_cost_val                                                          secondary_tags
+         29        57-58 59737, 66401   75.0, 74.0       1, 1       6.00                0.0             296.20                                                 SAME_OR_NEAR_SAME_PRICE
+         48        95-96 84123, 84341   51.0, 51.0       1, 5      12.80                0.0             502.68 SAME_OR_NEAR_SAME_PRICE | BROKEN_UNIT_FACTOR | DEAD_CODE_RESTOCKED_2026
+         53      105-106 20900, 83147   50.0, 50.0       2, 2       3.50                0.0             132.25                                                 SAME_OR_NEAR_SAME_PRICE
+         85      170-171  82482, 4594   36.0, 36.0       1, 1       6.00                0.0             159.12                                                 SAME_OR_NEAR_SAME_PRICE
+        142      290-291 64018, 68254   95.0, 95.0       1, 1       3.00                0.0             214.48                                                 SAME_OR_NEAR_SAME_PRICE
+        157      323-324 85178, 85179 354.0, 354.0       3, 3       3.33                0.0             925.77                               NEAR_EXPIRY_90D | SAME_OR_NEAR_SAME_PRICE
+
+--- 3C_SAME_PRICE_ALL_DEAD (1 clusters | S47 Cost: 141.27 L.E.) ---
+ cluster_id input_orders input_codes prices_list units_list  s47_boxes  s47_expired_boxes  s47_real_cost_val                                     secondary_tags
+        138      281-282 68400, 2541  25.0, 25.0       1, 1        8.0                0.0             141.27 SAME_OR_NEAR_SAME_PRICE | DEAD_CODE_RESTOCKED_2026
+
+--- 4_BATCH_SELL_OR_REPRICING_CONFLICT (10 clusters | S47 Cost: 2,706.11 L.E.) ---
+ cluster_id input_orders     input_codes  prices_list units_list  s47_boxes  s47_expired_boxes  s47_real_cost_val                                                                            secondary_tags
+         15        29-30    42882, 65595   78.0, 58.5       3, 3       7.00                0.0             342.76                                                     NEAR_EXPIRY_90D | BATCH_SELL_MISMATCH
+         27        53-54 62230156, 49638   48.0, 42.0       2, 2       1.50                0.0              41.53                                                                       BATCH_SELL_MISMATCH
+         87      174-175    85059, 80283   30.0, 42.0       3, 3       3.66                0.0             109.46 BATCH_SELL_MISMATCH | VENDOR_QUOTE_HIGHER | DEAD_CODE_RESTOCKED_2026 | AFRAD_BARGAIN_TIER
+         89      178-179    83227, 54368 141.0, 106.5       3, 3       4.00                0.0             409.52                                                                       BATCH_SELL_MISMATCH
+        108      217-218    81758, 80924 225.0, 195.0       1, 1       2.00                0.0             301.70                                                              SAME_DAY_OPPOSING_PRICE_EDIT
+        122      249-250    53800, 74551   35.0, 14.0       1, 1       2.00                0.0              35.00                                            BATCH_SELL_MISMATCH | DEAD_CODE_RESTOCKED_2026
+        126      257-258    39467, 53843   18.0, 60.0       1, 1       9.00                0.0             389.27                                                                       BATCH_SELL_MISMATCH
+        136      277-278    84329, 72417    8.0, 13.0       1, 1      22.00                0.0             124.37                                                                       BATCH_SELL_MISMATCH
+        148      304-305    65593, 36312 135.0, 195.0       3, 3       3.67                0.0             432.75                                                              SAME_DAY_OPPOSING_PRICE_EDIT
+        161      332-333    85351, 81620  95.0, 140.0       1, 1       7.00                0.0             519.75                                                                       BATCH_SELL_MISMATCH
+
+--- 5_BROKEN_UNIT_FACTOR_MISMATCH (10 clusters | S47 Cost: 6,254.21 L.E.) ---
+ cluster_id input_orders         input_codes         prices_list units_list  s47_boxes  s47_expired_boxes  s47_real_cost_val                                                  secondary_tags
+         22        43-44        83919, 67805         96.0, 104.0       1, 2       6.50                0.0             485.36                                              BROKEN_UNIT_FACTOR
+         34        67-68        26301, 83721          36.0, 26.0      1, 12      16.00                0.0             349.49                                              BROKEN_UNIT_FACTOR
+         55      109-110        81941, 55646        100.5, 186.0       3, 1       3.00                0.0             357.10                            NEAR_EXPIRY_90D | BROKEN_UNIT_FACTOR
+        104      208-209        85740, 81672        248.0, 291.0       1, 3       5.00                0.0             997.20                                              BROKEN_UNIT_FACTOR
+        120      243-245 84834, 78199, 85103 325.0, 320.0, 230.0    1, 1, 3       5.00                0.0            1129.35 NEAR_EXPIRY_90D | BROKEN_UNIT_FACTOR | DEAD_CODE_RESTOCKED_2026
+        139      283-285 15834, 81975, 85344    55.0, 70.0, 80.0   10, 1, 1      15.00                0.0             801.18                                              BROKEN_UNIT_FACTOR
+        153      315-316        84500, 85717         297.0, 97.0       3, 2       6.66                0.0             923.37                                              BROKEN_UNIT_FACTOR
+        170      351-352        85536, 85387        250.0, 200.0       2, 1       3.50                0.0             591.25                                              BROKEN_UNIT_FACTOR
+        171      353-354        74882, 66794          60.0, 76.5       1, 3       5.00                0.0             241.31                                              BROKEN_UNIT_FACTOR
+        172      355-356        64820, 83296         90.0, 120.0       1, 3       5.00                0.0             378.60                                              BROKEN_UNIT_FACTOR
+
+--- 6_DISTINCT_PACK_BARCODE_VARIANTS (24 clusters | S47 Cost: 17,186.15 L.E.) ---
+ cluster_id input_orders                input_codes             prices_list units_list  s47_boxes  s47_expired_boxes  s47_real_cost_val                                                      secondary_tags
+         11        21-22               72852, 63644             110.0, 64.0       2, 2      17.00                0.0             969.88                                                                NONE
+         13        25-26               74313, 13259            144.0, 174.0       3, 3       6.33                0.0             654.66                                                  AFRAD_BARGAIN_TIER
+         24        47-48               27780, 85373              35.0, 52.0       1, 1      17.00                0.0             528.00                                                     NEAR_EXPIRY_90D
+         98      196-197               76039, 85229              71.0, 96.0       1, 2       4.00                0.0             249.55 NEAR_EXPIRY_90D | PROPORTIONAL_PACK_SIZE | DEAD_CODE_RESTOCKED_2026
+        107      214-216        84714, 85606, 83987     330.0, 350.0, 450.0    1, 1, 1       6.00                0.0            1789.77                                                                NONE
+        111      224-225               64337, 83106              95.0, 74.0       1, 1      14.00                0.0             900.50                                                                NONE
+        112      226-229 80519, 80487, 63276, 30531 110.0, 65.0, 50.0, 45.0 1, 1, 1, 1       9.00                0.0             484.38                                                                NONE
+        115      233-234               29791, 75977              36.0, 65.0       3, 5      11.87                0.0             253.40                                              PROPORTIONAL_PACK_SIZE
+        117      237-238               83108, 81915            116.0, 174.0       2, 3       2.50                0.0             274.27                                              PROPORTIONAL_PACK_SIZE
+        125      255-256               82766, 73493            195.0, 135.0       1, 1       3.00                0.0             385.60                                                                NONE
+        132      269-270               53648, 83639            165.0, 245.0       3, 3       5.33                0.0             833.70                                                  AFRAD_BARGAIN_TIER
+        149      306-307               84437, 85461            250.0, 375.0       2, 3       2.50                0.0             632.92                                              PROPORTIONAL_PACK_SIZE
+        151      310-311               19421, 85704            135.0, 155.0       5, 5       4.60                0.0             518.00                                                                NONE
+        155      319-320               36228, 65610             156.0, 80.0       3, 3      11.00                0.0            1070.02                                                                NONE
+        158      325-327        19670, 58477, 51513       60.0, 70.0, 100.0    1, 1, 1      14.00                0.0             750.80                                                                NONE
+        159      328-330        74202, 65691, 74251        56.0, 69.0, 96.0    1, 1, 1      10.00                0.0             582.72                                                                NONE
+        162      334-336        85109, 85034, 85195      140.0, 195.0, 45.0    1, 1, 1       3.00                0.0             184.00                                                                NONE
+        163      337-338               70444, 74982            152.0, 228.0       2, 3       3.00                0.0             369.97                                              PROPORTIONAL_PACK_SIZE
+        164      339-340               20024, 54440              64.0, 96.0       2, 3       6.00                0.0             355.63                                              PROPORTIONAL_PACK_SIZE
+        166      343-344               68192, 84399              80.0, 67.0       1, 1      25.00                0.0            1016.87                                                                NONE
+        168      347-348               83660, 85438            188.0, 282.0       2, 3       4.17                0.0             780.20                   PROPORTIONAL_PACK_SIZE | DEAD_CODE_RESTOCKED_2026
+        173      357-359        59249, 85611, 83380     360.0, 330.0, 375.0    1, 1, 1      10.00                0.0            2994.45                                                                NONE
+        174      360-361               84820, 61647              76.0, 56.0       4, 3       2.33                0.0             124.40                                              PROPORTIONAL_PACK_SIZE
+        175      362-363               81951, 81736             51.0, 102.0       3, 6       7.83                0.0             482.46                                              PROPORTIONAL_PACK_SIZE
+
+--- 7_ALL_CODES_DEAD_OR_STAGNANT (3 clusters | S47 Cost: 436.07 L.E.) ---
+ cluster_id input_orders            input_codes       prices_list units_list  s47_boxes  s47_expired_boxes  s47_real_cost_val     secondary_tags
+         54      107-108           53848, 85235        47.0, 33.0       1, 1        2.0                0.0              57.08               NONE
+         82      164-165           34826, 85256        19.5, 42.0       3, 3        8.0                0.0             196.95               NONE
+        109      219-221 73080, 62230208, 85131 40.0, 18.0, 210.0    1, 1, 1        3.0                0.0             182.04 AFRAD_BARGAIN_TIER
+
+--- 8_PRICE_SPLIT_ONE_DEAD_OR_NEW_0_SALE (42 clusters | S47 Cost: 17,525.53 L.E.) ---
+ cluster_id input_orders         input_codes         prices_list units_list  s47_boxes  s47_expired_boxes  s47_real_cost_val                                                  secondary_tags
+          3          5-6        52989, 65299         78.0, 108.0       3, 3       5.00                0.0             399.71 NEAR_EXPIRY_90D | DEAD_CODE_RESTOCKED_2026 | AFRAD_BARGAIN_TIER
+          7        13-14        84605, 85067          85.0, 65.0       1, 1       5.00                0.0             246.14                                        DEAD_CODE_RESTOCKED_2026
+          8        15-16        80222, 82045          67.0, 81.0       1, 1       7.00                0.0             357.13                                                            NONE
+         10        19-20        64473, 85108          27.5, 39.0       1, 1       4.00                0.0             112.29                                                            NONE
+         14        27-28        13993, 65867        142.0, 198.0       3, 3       7.67                0.0            1181.23                                        DEAD_CODE_RESTOCKED_2026
+         21        41-42        67833, 75958          25.0, 13.5       1, 1       5.00                0.0              89.53                                                            NONE
+         23        45-46        50994, 85208         84.0, 104.0       2, 2       2.00                0.0             134.60                                                            NONE
+         25        49-50        14296, 14307          34.0, 50.0       1, 1       5.00                0.0             160.94                                        DEAD_CODE_RESTOCKED_2026
+         33        65-66        66556, 27204          28.5, 43.0       1, 1       6.00                0.0             175.26                                                 NEAR_EXPIRY_90D
+         38        75-76        59209, 84767        198.0, 151.0       3, 3       2.67                0.0             363.57                                                            NONE
+         44        87-88        80908, 77529        200.0, 190.0       6, 6       7.00                0.0            1052.95                                        DEAD_CODE_RESTOCKED_2026
+         45        89-90        54242, 80385          20.0, 17.0       1, 1      24.00                0.0             357.10                                        DEAD_CODE_RESTOCKED_2026
+         47        93-94        34286, 20922          45.0, 60.0       2, 2       3.50                0.0             136.20                                                            NONE
+         50       99-100        65402, 29152          23.5, 36.0       5, 5       6.00                0.0             139.36                                                            NONE
+         57      113-114        77299, 85564        165.0, 190.0       1, 1       3.00                0.0             435.86                                                            NONE
+         64      127-128        34205, 84839          11.0, 18.0       1, 1       6.00                0.0              54.27                                            STORE_48_CONSIGNMENT
+         65      129-130        66061, 73472          44.0, 27.0       2, 2       4.50                0.0             131.29                                                            NONE
+         66      131-132        85493, 84586        140.0, 110.0       1, 1       5.00                0.0             495.33                                        DEAD_CODE_RESTOCKED_2026
+         67      133-134        82219, 30277          19.0, 30.0       1, 1       5.00                0.0              88.10                                                            NONE
+         68      135-136        83602, 85201        160.0, 130.0       1, 1       4.00                0.0             433.00                                                 NEAR_EXPIRY_90D
+         69      137-138        83124, 78660          41.0, 59.0       1, 1       9.00                0.0             294.93                                                 NEAR_EXPIRY_90D
+         70      139-140        47598, 72161         60.0, 135.0       1, 1       3.00                0.0             212.40                                        DEAD_CODE_RESTOCKED_2026
+         72      144-145        55811, 85144        123.0, 162.0       6, 6       4.50                0.0             514.05                                                            NONE
+         77      154-155        77308, 33987        160.0, 144.0       2, 2       6.00                0.0             658.40                                                            NONE
+         84      168-169        74517, 85342          45.0, 55.0       1, 1       2.00                0.0              76.00                                                            NONE
+         86      172-173        84751, 85361        135.0, 177.0       3, 3       5.00                0.0             596.29                                        DEAD_CODE_RESTOCKED_2026
+        101      202-203        80840, 85607        135.0, 210.0       3, 3       1.67                0.0             221.06                                                            NONE
+        106      212-213        74597, 48290          80.0, 95.0       1, 1       5.00                0.0             352.33                                        DEAD_CODE_RESTOCKED_2026
+        121      246-248 77016, 57300, 85672 165.0, 165.0, 200.0    1, 1, 1       6.00                0.0             795.88                                                            NONE
+        123      251-252        17555, 84030        140.0, 200.0       1, 1       5.00                0.0             910.00                                                            NONE
+        131      267-268        52831, 82707        140.0, 125.0       1, 1       6.00                0.0             554.31                                            STORE_48_CONSIGNMENT
+        134      273-274        85285, 75207        234.0, 176.0       1, 1       2.00                0.0             314.52                                                            NONE
+        135      275-276        85035, 85647         130.0, 65.0       1, 1       4.00                0.0             213.17                                                            NONE
+        137      279-280        68630, 78355         60.0, 130.0       1, 1       3.00                0.0             252.80                                        DEAD_CODE_RESTOCKED_2026
+        141      288-289        55351, 65475         86.0, 152.0       1, 1       5.00                0.0             464.50                                        DEAD_CODE_RESTOCKED_2026
+        143      292-293        68842, 82875        259.0, 199.0       1, 1       4.00                0.0             632.04                                                            NONE
+        145      297-298        85748, 85747        148.5, 228.0       3, 3       3.00                0.0             439.80                                                            NONE
+        147      301-303 65866, 83726, 83739 165.0, 177.0, 240.0    3, 3, 3      11.33                0.0            1588.52                                                            NONE
+        152      312-314 54540, 59052, 85542    22.0, 40.0, 51.0    1, 1, 1      11.00                0.0             277.12                                                            NONE
+        154      317-318        85716, 85172        231.0, 306.0       3, 3       4.00                0.0             793.26                                                            NONE
+        165      341-342        84846, 81086        100.0, 120.0       1, 1       7.00                0.0             579.33                                        DEAD_CODE_RESTOCKED_2026
+        167      345-346        76818, 84444          81.0, 99.0       3, 3       3.67                0.0             240.96                                        DEAD_CODE_RESTOCKED_2026
+
+--- 9_ACTIVE_MULTI_PRICE_SHELF_TIERS (34 clusters | S47 Cost: 24,599.94 L.E.) ---
+ cluster_id input_orders         input_codes         prices_list units_list  s47_boxes  s47_expired_boxes  s47_real_cost_val       secondary_tags
+          4          7-8        64124, 13655          24.0, 35.0       1, 1      21.00                0.0             450.56                 NONE
+         17        33-34        81812, 85565        350.0, 380.0       1, 1       5.00                0.0            1496.00                 NONE
+         19        37-38        85557, 83678        365.0, 263.0       1, 1       3.00                0.0             680.34                 NONE
+         20        39-40        21037, 63896         123.0, 98.0       1, 1      11.00                0.0            1115.56                 NONE
+         31        61-62         4705, 64533        462.0, 386.0       3, 3       5.00                0.0            1602.33                 NONE
+         35        69-70        85555, 73645         105.0, 92.0       4, 4      24.25                0.0            2020.17                 NONE
+         40        79-80        59585, 81773        280.0, 310.0       5, 5       5.60                0.0            1135.45   AFRAD_BARGAIN_TIER
+         43        85-86        83592, 56198        126.0, 150.0       3, 3       3.67                0.0             448.01                 NONE
+         46        91-92        27474, 64854          60.0, 50.0       1, 1       7.00                0.0             304.39                 NONE
+         51      101-102        85751, 85220          70.0, 65.0       1, 1       5.00                0.0             261.59 STORE_48_CONSIGNMENT
+         52      103-104        82695, 27914         102.0, 70.0       1, 1       5.00                0.0             331.69                 NONE
+         56      111-112        85652, 80997        265.0, 240.0       1, 1       6.00                0.0            1068.81                 NONE
+         60      119-120        82030, 66162          80.0, 57.0       1, 1      12.00                0.0             734.05                 NONE
+         62      123-124        85480, 85537        120.0, 135.0       1, 1       5.00                0.0             513.60 STORE_48_CONSIGNMENT
+         63      125-126        79537, 80767        260.0, 295.0       1, 1      10.00                0.0            2109.63                 NONE
+         71      141-143 64815, 62612, 81705 150.0, 180.0, 210.0    2, 2, 2       9.00                0.0            1177.65                 NONE
+         74      148-149        64204, 30165          49.0, 69.0       1, 1       4.00                0.0             192.83                 NONE
+         75      150-151        85675, 84472          80.0, 70.0       1, 1       4.00                0.0             221.20 STORE_48_CONSIGNMENT
+         78      156-157        49425, 85735          69.0, 78.0       3, 3       5.33                0.0             305.03                 NONE
+         79      158-159        82356, 34233          40.0, 31.0       1, 1       5.00                0.0             120.04      NEAR_EXPIRY_90D
+         88      176-177        83287, 85687          32.0, 35.0       1, 1     139.00                0.0            3264.26                 NONE
+         92      184-185        80525, 35570          75.0, 70.0       1, 1       4.00                0.0             215.97                 NONE
+         93      186-187        53768, 85635          50.0, 63.0       1, 1       8.00                0.0             388.06                 NONE
+         96      192-193        37477, 85403         86.0, 128.0       2, 2       4.00                0.0             278.28                 NONE
+         97      194-195        82747, 84806          49.0, 54.0       1, 1      13.00                0.0             459.36   AFRAD_BARGAIN_TIER
+         99      198-199        67104, 84755          53.0, 36.0       1, 1       5.00                0.0             136.87                 NONE
+        102      204-205        81543, 64577        135.0, 180.0       3, 3       7.00                0.0             793.11                 NONE
+        113      230-231        64111, 26719          44.0, 54.0       1, 1      14.00                0.0             543.75                 NONE
+        119      241-242        85678, 85255        170.0, 190.0       1, 1       2.00                0.0             265.20 STORE_48_CONSIGNMENT
+        124      253-254        65367, 29866          24.0, 32.0       1, 1      11.00                0.0             241.92                 NONE
+        127      259-260        77420, 82027        160.0, 150.0       1, 1       2.00                0.0             224.80                 NONE
+        133      271-272        56389, 67968          15.0, 12.0       1, 1      19.00                0.0             176.98                 NONE
+        140      286-287          AIG, 83691        292.0, 116.0       2, 2       7.00                0.0            1029.85 STORE_48_CONSIGNMENT
+        150      308-309        85490, 85467        165.0, 102.0       3, 3       3.67                0.0             292.60                 NONE
+
+--- 9_SINGLETON_ENTRY (2 clusters | S47 Cost: 760.16 L.E.) ---
+ cluster_id input_orders input_codes prices_list units_list  s47_boxes  s47_expired_boxes  s47_real_cost_val secondary_tags
+        114      232-232       85634       373.0          1       2.00                0.0             559.50           NONE
+        160      331-331       83582        54.0          3       4.67                0.0             200.66           NONE

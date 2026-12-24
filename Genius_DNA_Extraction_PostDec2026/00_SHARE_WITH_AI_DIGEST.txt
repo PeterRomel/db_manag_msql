@@ -1,0 +1,386 @@
+======================================================================
+GENIUS (e-Plus) POST-DEC-2026 DNA EXTRACTION — SHAREABLE DIGEST
+Generated: 2026-12-19 19:02:39
+Target: localhost,1433 / genius | REDACT_SECRETS=True
+======================================================================
+
+# Baseline Diff Report (Pre-Dec-2026 vs Current Extraction)
+- **Baseline Dir:** `Genius_DNA_Extraction`
+- **Generated:** `2026-12-19 19:03:01`
+
+## Tables Added / Dropped
+- None (0 tables added/dropped).
+
+## Column Changes
+- **MODIFIED:** `dbo.Controls.c_controls` — max_length: 5 -> 6
+- **ADDED:** `dbo.Employee.e_print_disc` — decimal(9)
+- **ADDED:** `dbo.Item_Catalog.itm_send_to_electronic` — decimal(9)
+- **ADDED:** `dbo.Item_Catalog_del.itm_data` — varchar(8000)
+- **ADDED:** `dbo.SendEmail_Jobs.sto_id_str` — varchar(1000)
+- **MODIFIED:** `dbo.User_Controls.c_allowed_controls` — max_length: 5 -> 6
+- **MODIFIED:** `dbo.User_Controls.c_controls` — max_length: 5 -> 6
+
+## Views / Procedures / Triggers Changes
+- None.
+
+## Top 20 Table Row-Count Deltas
+- `F_Auto_Doc_d`: 393509 -> 423180 (`+29,671`)
+- `watch_qty_chng`: 375362 -> 404138 (`+28,776`)
+- `sales_trans_d`: 302122 -> 326009 (`+23,887`)
+- `F_Auto_Doc_h`: 173626 -> 186595 (`+12,969`)
+- `ICS_Month_Close`: 140762 -> 151854 (`+11,092`)
+- `sales_trans_h`: 144764 -> 155703 (`+10,939`)
+- `sales_trans_payment`: 144780 -> 155711 (`+10,931`)
+- `F_Transaction_Header`: 149665 -> 160410 (`+10,745`)
+- `pur_trans_d`: 58957 -> 63403 (`+4,446`)
+- `Item_Vendor_history`: 95946 -> 99357 (`+3,411`)
+- `Item_Class`: 31959 -> 33949 (`+1,990`)
+- `Item_Class_Store`: 31993 -> 33958 (`+1,965`)
+- `customer_credit_chng`: 12551 -> 13594 (`+1,043`)
+- `Item_Vendor`: 84887 -> 85922 (`+1,035`)
+- `vendor_credit_chng`: 12783 -> 13751 (`+968`)
+- `pur_trans_h`: 11474 -> 12367 (`+893`)
+- `sales_visa_info`: 4300 -> 4931 (`+631`)
+- `sales_return_payment`: 6138 -> 6594 (`+456`)
+- `sales_return`: 6138 -> 6594 (`+456`)
+- `log_users`: 3744 -> 4006 (`+262`)
+
+# GENIUS (e-Plus) Post-Dec-2026 Database Architectural Blueprint
+
+## 1. Environment Snapshot
+- **Server / Version:** `aa3aaf58bdb6` — `16.0.4295.3` (RTM, Developer Edition (64-bit))
+- **Database / Compat / Collation:** `genius` | Compat `100` | `SQL_Latin1_General_CP1256_CI_AS` | Recovery `SIMPLE`
+- **Snapshot Timestamp:** `2026-12-19 17:02:39.247000`
+
+## 2. High-Level Object Inventory
+- **Total Tables:** 228 (`113` active / `115` empty)
+- **Row-Count Drift (metadata vs exact COUNT(*)):** `11` tables
+- **Columns:** 3,382
+- **Primary Keys (rows):** 251 | **Foreign Keys:** 0 | **Unique Constraints:** 1 | **Check Constraints:** 1
+- **Indexes (incl. HEAPs):** 329
+- **Views:** 10 | **Stored Procedures:** 2
+- **Functions:** 10 (`4` encrypted)
+- **Triggers:** 7
+- **CLR Assemblies:** 0 | **Synonyms:** 0 | **Extended Properties:** 0
+- **Unresolved Local SQL Dependencies:** 0
+- **Failed Upgrade Scripts (`sc_error` non-empty):** 609
+- **Extraction Warnings/Errors:** 1
+
+## 3. Top 20 Heaviest Active Tables (Exact Row Counts)
+
+| Schema | Table Name | Exact Rows | Meta Drift | Data (KB) | All Indexes (KB) | Clustered |
+| :--- | :--- | ---: | ---: | ---: | ---: | :---: |
+| `dbo` | `F_Auto_Doc_d` | 423,180 | 2 | 140,192 | 140,192 | 1 |
+| `dbo` | `watch_qty_chng` | 404,138 | 25 | 148,280 | 148,280 | 0 |
+| `dbo` | `sales_trans_d` | 326,009 | 1 | 170,144 | 280,704 | 1 |
+| `dbo` | `F_Auto_Doc_h` | 186,595 | 1 | 32,256 | 32,256 | 1 |
+| `dbo` | `F_Transaction_Header` | 160,410 | 7 | 28,608 | 35,544 | 0 |
+| `dbo` | `sales_trans_payment` | 155,711 | 1 | 12,800 | 12,800 | 1 |
+| `dbo` | `sales_trans_h` | 155,703 | 11 | 76,336 | 111,224 | 0 |
+| `dbo` | `ICS_Month_Close` | 151,854 | 0 | 16,440 | 16,440 | 0 |
+| `dbo` | `Regions` | 141,021 | 0 | 17,848 | 17,848 | 1 |
+| `dbo` | `_cat_disc` | 138,236 | 0 | 5,512 | 5,512 | 0 |
+| `dbo` | `Item_Vendor_history` | 99,357 | 215 | 15,240 | 19,672 | 0 |
+| `dbo` | `Item_Vendor` | 85,922 | 0 | 17,616 | 33,248 | 1 |
+| `dbo` | `pur_trans_d` | 63,403 | 0 | 24,856 | 42,704 | 1 |
+| `dbo` | `Item_Usage_Causes` | 48,457 | 0 | 1,792 | 3,392 | 0 |
+| `dbo` | `Item_Catalog` | 43,572 | 2 | 105,720 | 114,552 | 0 |
+| `dbo` | `Item_Class_Store` | 33,958 | 0 | 12,984 | 18,104 | 0 |
+| `dbo` | `Item_Class` | 33,949 | 3 | 18,816 | 21,568 | 1 |
+| `dbo` | `Item_Objects` | 30,912 | 0 | 4,352 | 8,128 | 1 |
+| `dbo` | `Vendors_Catalogs` | 20,101 | 0 | 2,240 | 2,240 | 1 |
+| `dbo` | `vendor_credit_chng` | 13,751 | 0 | 5,376 | 5,376 | 1 |
+
+## 4. Directory Layout
+```text
+Genius_DNA_Extraction_PostDec2026/
+├── 00_SHARE_WITH_AI_DIGEST.txt      -> Compact executive bundle to share first
+├── 01_Architecture_Summary/         -> MASTER_GENIUS_DNA_SUMMARY.md
+├── 02_Tables_Structure/             -> Overview, cols, PK/FK/UQ/CK/DF, indexes, types, deps
+├── 03_Table_Samples/
+│   ├── first10/ & latest10/         -> Chronological & newest rows (with decrypted names)
+│   ├── active_tables_list.csv & unused_empty_tables_list.csv
+│   └── all_used_samples_first10.txt & all_used_samples_latest10.txt
+├── 04_Views/                        -> Metadata, output columns, full SQL DDL
+├── 05_Stored_Procedures/            -> Metadata, params, full SQL DDL
+├── 06_Functions/                    -> Metadata, params, full SQL DDL (incl. IsEncrypted)
+├── 07_Triggers/                     -> Metadata, DML/DDL events, full SQL DDL
+├── 08_Security_And_Environment/     -> Server, files, backups, principals, config snapshot
+├── 09_Full_Reference_Tables/        -> Full CSVs for small tables + decrypted Controls/GL
+└── 10_Upgrade_And_Integrity_Audit/  -> Versions, Dec scripts, encryption, bitmasks, probes, diff
+```
+
+
+
+### VERSION & UPGRADE TIMELINE
+----------------------------------------------------------------------
+
+                 src                                                                                                  ver    cnt                  min_dt                  max_dt
+        F_Auto_Doc_h                                                                                              13.0.67  39327 2023-12-24 09:11:47.983 2024-11-12 21:13:57.547
+        F_Auto_Doc_h                                                                                              13.0.72  47727 2024-08-07 10:55:47.107 2025-04-26 16:44:43.370
+        F_Auto_Doc_h                                                                                              13.0.90  85069 2025-04-26 16:53:29.547 2026-09-22 15:57:49.023
+        F_Auto_Doc_h                                                                                              13.0.92  14472 2026-09-22 16:13:58.417 2026-12-16 09:36:54.453
+           log_users                                                                                              13.0.67   1289 2023-12-19 16:52:58.763 2025-04-14 14:28:17.193
+           log_users                                                                                              13.0.72    918 2024-08-07 10:46:46.740 2025-04-26 10:16:44.390
+           log_users                                                                                              13.0.90   1516 2025-04-26 16:51:24.200 2026-12-14 12:01:34.840
+           log_users                                                                                              13.0.92    283 2026-09-22 15:59:42.910 2026-12-16 09:20:00.070
+sales_return_payment                                                                                              13.0.67   1238 2023-12-26 19:03:35.637 2024-08-06 21:38:51.997
+sales_return_payment                                                                                              13.0.72   1711 2024-08-07 12:18:55.977 2025-04-26 16:11:41.453
+sales_return_payment                                                                                              13.0.90   3137 2025-04-26 17:24:35.257 2026-09-22 10:11:52.527
+sales_return_payment                                                                                              13.0.92    508 2026-09-22 18:25:33.193 2026-12-16 08:54:41.790
+ sales_trans_payment                                                                                              13.0.67  32614 2023-12-26 08:11:27.550 2024-08-07 10:24:38.553
+ sales_trans_payment                                                                                              13.0.72  39932 2024-08-07 10:55:47.090 2025-04-26 16:44:43.370
+ sales_trans_payment                                                                                              13.0.90  70972 2025-04-26 16:53:29.530 2026-09-22 15:57:49.023
+ sales_trans_payment                                                                                              13.0.92  12193 2026-09-22 16:13:58.400 2026-12-16 09:19:24.750
+      watch_qty_chng e-Plus Ver 13.0.67                                                                                    85668 2023-12-24 09:11:47.920 2024-08-07 10:24:38.540
+      watch_qty_chng e-Plus Ver 13.0.72                                                                                   101401 2024-08-07 10:55:46.967 2025-04-26 16:44:43.243
+      watch_qty_chng e-Plus Ver 13.0.90                                                                                   185122 2025-04-26 16:53:29.360 2026-09-22 15:57:48.727
+      watch_qty_chng e-Plus Ver 13.0.92                                                                                    31947 2026-09-22 16:13:58.057 2026-12-16 09:19:24.460
+
+
+### ENCRYPTION INVENTORY
+----------------------------------------------------------------------
+
+schema_name    table_name         column_name data_type  total_rows  non_null_rows  enc0100_rows  min_bytes  max_bytes           dec_cp1256_ok            dec_utf16_ok
+        dbo   Backup_Jobs           bj_job_id    binary           1              1             0       16.0       16.0                       0                       0
+        dbo      Controls           c_text_ar varbinary         310            308           308       28.0      108.0                       0                       0
+        dbo      Controls              c_form varbinary         310            310           310       28.0      140.0                       0                       0
+        dbo      Controls      c_text_page_en varbinary         310            291             0        2.0      106.0                       0                       0
+        dbo  F_Cash_Store    pos_serialnumber varbinary          14              6             0        0.0        0.0 SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo  F_Cash_Store   pos_versionnumber varbinary          14              6             0        0.0        0.0 SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo  F_Cash_Store  pos_modelframework varbinary          14              6             0        0.0        0.0 SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo  F_Cash_Store    pos_presharedkey varbinary          14              6             0        0.0        0.0 SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo  F_Cash_Store        pos_clientId varbinary          14              6             0        0.0        0.0 SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo  F_Cash_Store    pos_clientsecret varbinary          14              6             0        0.0        0.0 SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo  Item_Catalog itm_name_ar_encrypt varbinary       43572          43465         43465       28.0       76.0                       0                       0
+        dbo  Item_Catalog itm_name_en_encrypt varbinary       43572          43562         43562       28.0       76.0                       0                       0
+        dbo  Item_Catalog           itm_image     image       43572              0             0        NaN        NaN SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo       Ph_info     ph_win_password    binary           1              0             0        NaN        NaN SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo         s_sto              ss_pwd    binary           1              1             0       50.0       50.0 SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo    Stock_Open        so_file_path     image         348              0             0        NaN        NaN SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo         Store        sto_password    binary           2              2             0       50.0       50.0 SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo   Sys_setting            rec_logo     image           1              1             0   582499.0   582499.0 SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo   Sys_setting       type_password    binary           1              1             0       50.0       50.0 SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo  TaxesSetting               taxno varbinary           1              0             0        NaN        NaN SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo  TaxesSetting            ClientId varbinary           1              0             0        NaN        NaN SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo  TaxesSetting        ClientSecret varbinary           1              0             0        NaN        NaN SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+        dbo User_Controls           c_text_ar varbinary        1993           1993          1993       28.0      100.0                       0                       0
+        dbo User_Controls              c_form varbinary        1993           1993          1993       28.0      140.0                       0                       0
+        dbo User_Controls      c_text_page_en varbinary        1993           1958             0        2.0      104.0                       0                       0
+        dbo        Vendor        ven_b2b_adv2     image         156              1             0     2118.0     2118.0 SKIPPED_SECRET_OR_IMAGE SKIPPED_SECRET_OR_IMAGE
+
+
+### CONTROLS BITMASK AUDIT
+----------------------------------------------------------------------
+
+                             src  byte_len  trim_len pattern  cnt
+             Controls.c_controls         6         3  000     252
+             Controls.c_controls         6         3  111      35
+             Controls.c_controls         6         3  110       7
+             Controls.c_controls         6         6  111001    5
+             Controls.c_controls         6         3  101       4
+             Controls.c_controls         6         3  100       3
+             Controls.c_controls         6         3  010       2
+             Controls.c_controls         6         5  11111     2
+User_Controls.c_allowed_controls         6         3  000    1730
+User_Controls.c_allowed_controls         6         3  111     130
+User_Controls.c_allowed_controls         6         3  110      70
+User_Controls.c_allowed_controls         6         3  101      24
+User_Controls.c_allowed_controls         6         3  100      14
+User_Controls.c_allowed_controls         6         5  11100    10
+User_Controls.c_allowed_controls         6         6  111001   10
+User_Controls.c_allowed_controls         6         3  010       4
+User_Controls.c_allowed_controls         6         6  111111    1
+        User_Controls.c_controls         6         3  000    1741
+        User_Controls.c_controls         6         3  111     120
+        User_Controls.c_controls         6         3  110      70
+        User_Controls.c_controls         6         3  101      24
+        User_Controls.c_controls         6         3  100      14
+        User_Controls.c_controls         6         5  11111    10
+        User_Controls.c_controls         6         6  111001   10
+        User_Controls.c_controls         6         3  010       4
+
+
+### SHIFT VARIANCE MODE AUDIT
+----------------------------------------------------------------------
+
+  yr  total_shifts  uncounted_quick_close  match_act_eq_curr  match_act_plus_start_eq_curr  visa_amt_mismatch  visa_cnt_mismatch                  min_dt                  max_dt
+2023            12                      0                  1                            12                  3                  0 2023-12-26 15:55:05.347 2023-12-31 21:18:29.323
+2024           744                      4                  1                           259                 91                128 2024-01-01 15:52:12.493 2024-12-31 20:34:57.000
+2025           725                      3                  5                           671                 73                179 2025-01-01 15:57:14.000 2025-12-31 20:48:00.000
+2026           691                      1                 10                           618                 85                360 2026-01-01 15:45:15.000 2026-12-15 22:17:31.000
+
+
+### F_TRANSACTION_HEADER TAXONOMY
+----------------------------------------------------------------------
+
+fh_trans_type fh_trans_type2 fh_from_type fh_to_type  fh_form_type  tx_count  total_value  max_single_value                  min_dt                  max_dt                                                sample_note
+            1              1            1          3             1    143685  28346052.39        8012065.00 2023-12-26 08:11:27.533 2026-12-16 09:19:24.487                                      فاتورة بيع  رقم 99999
+            1              2            3          1             2      5834    767663.99          12000.00 2023-12-26 19:03:35.637 2026-12-16 08:54:41.787                             مرتجع بيع على فاتورة رقم 99993
+            1              1            1          3             0      5359   3053908.01         371909.00 2023-12-29 16:17:48.900 2026-12-16 09:36:54.440 هي 5 مش 10 بس غلط و عملتها صرف فا عوضتها بالضعف في التوريد
+            1              2            3          3             9      2172  20495310.59          44300.00 2023-12-26 15:55:05.347 2026-12-15 22:17:31.690                                                           
+            1              2            3          2             4       952    429757.00           5200.00 2023-12-26 21:30:17.127 2026-12-08 12:53:17.060                                       فاتورة شراء رقم 9986
+            1              2            3          5             0       848    396969.02          10985.00 2023-12-28 14:25:14.610 2026-12-14 19:11:43.360                                                       يوسف
+            1              2            3          2             0       677    957033.87           9450.00 2024-01-01 21:54:53.327 2026-12-14 22:10:16.820                كان له 703 قبل ما تتمسح الداتا من الكمبيوتر
+            2              3            3          2             0       642  17699931.99         130023.00 2024-01-06 15:26:39.183 2026-12-07 17:26:20.660                   محمود مصطفى عبدالسلام  شركة فرست الحدايق
+            1              2            3          1             0       186    435416.14         371909.00 2024-01-05 11:44:50.550 2026-12-05 12:29:20.417                                            وردت خطا يوم1/4
+            1              1            2          3             0        22     25518.07          10880.00 2024-01-16 20:03:09.770 2026-10-01 18:15:10.673                                     بسبب تصحيح نقطة المورد
+            1              1            1          3             2         9        30.71             22.50 2024-02-01 17:08:46.490 2026-02-07 16:28:17.797                              مرتجع بيع على فاتورة رقم 8666
+            1              1            2          3             5         9      4283.38           1196.28 2024-01-02 12:05:40.923 2026-11-06 22:11:26.493                              مرتجع شراء على الفاتورة رقم88
+            1              2            3          1             3         7       444.40            168.00 2024-01-06 15:47:28.110 2024-03-10 18:57:41.703                                                           
+            1              2            3          3             0         5     10522.00           7250.00 2024-01-18 15:41:47.043 2024-03-21 10:45:39.963                                            مرتجع من الفيزا
+            1              1            3          3             0         2      1716.82           1616.82 2024-01-09 18:13:28.113 2024-02-08 17:15:42.400                                                           
+            2              3            3          5             0         1      1000.00           1000.00 2024-06-15 21:33:49.640 2024-06-15 21:33:49.640                                                           
+
+
+### CORE DOMAIN HEALTH CHECKS
+----------------------------------------------------------------------
+
+                  section                      metric  value_1                    value_2                    value_3                                                        details
+                 TIMELINE                  Stock_Open    348.0 2023-12-24 09:11:47.843000 2026-10-26 09:48:19.460000                                                               
+                 TIMELINE                 pur_trans_h  12367.0 2023-12-24 11:40:02.290000 2026-12-15 22:11:05.477000                                                               
+                 TIMELINE               sales_trans_h 155703.0 2023-12-26 08:11:27.470000 2026-12-16 09:19:24.447000                                                               
+                 TIMELINE                sales_return   6594.0 2023-12-26 19:03:35.637000 2026-12-16 08:54:41.687000                                                               
+                 TIMELINE               Shift_Changes   2172.0 2023-12-26 15:55:05.347000        2026-12-15 22:17:31                                                               
+                 TIMELINE        F_Transaction_Header 160410.0 2023-12-26 08:11:27.533000 2026-12-16 09:36:54.440000                                                               
+                 TIMELINE             ICS_Month_Close 151854.0 2024-01-01 09:12:38.743000 2026-12-01 08:06:59.480000                                                               
+                 TIMELINE                F_Auto_Doc_h 186595.0 2023-12-24 09:11:47.983000 2026-12-16 09:36:54.453000                                                               
+                 TIMELINE                 Item_back_h    164.0 2023-12-24 14:18:05.820000 2026-11-26 14:20:38.400000                                                               
+                 TIMELINE                 Inventory_h     31.0 2024-06-02 10:52:09.330000 2025-12-28 14:54:35.120000                                                               
+                 TIMELINE               Store_Trans_h     10.0 2024-01-15 18:26:54.520000 2024-06-29 19:00:19.913000                                                               
+                 TIMELINE                   F_Notices     89.0 2024-01-15 12:18:15.447000 2026-08-27 22:26:02.270000                                                               
+                 TIMELINE            Item_Catalog_del      0.0                        NaT                        NaT                                                               
+        STORE_SPLIT_STOCK                      sto=48    845.0                        147                   97616.08       rows | in_stock_batches | box_qty*moving_avg_pharm_price
+        STORE_SPLIT_STOCK                      sto=47  33113.0                       4976                  991554.46       rows | in_stock_batches | box_qty*moving_avg_pharm_price
+           ICS_VS_IC_DIFF              ICS_without_IC      9.0                       None                       None               rows in Item_Class_Store missing from Item_Class
+           ICS_VS_IC_DIFF              IC_without_ICS      0.0                       None                       None               rows in Item_Class missing from Item_Class_Store
+SALES_BILL_TYP_AND_STATUS          sto=47|typ=1|flg=C 137686.0                18540118.74                       1561                  bills | sum_excl_140062 | zero_total_bill_cnt
+SALES_BILL_TYP_AND_STATUS          sto=47|typ=2|flg=C   6855.0                 2225992.76                        341                  bills | sum_excl_140062 | zero_total_bill_cnt
+SALES_BILL_TYP_AND_STATUS          sto=47|typ=3|flg=C   4493.0                 1433269.47                         32                  bills | sum_excl_140062 | zero_total_bill_cnt
+SALES_BILL_TYP_AND_STATUS          sto=48|typ=1|flg=C   5999.0                 1040596.24                        147                  bills | sum_excl_140062 | zero_total_bill_cnt
+SALES_BILL_TYP_AND_STATUS          sto=48|typ=2|flg=C    230.0                   371039.3                         12                  bills | sum_excl_140062 | zero_total_bill_cnt
+SALES_BILL_TYP_AND_STATUS          sto=48|typ=3|flg=C    440.0                    98443.4                         10                  bills | sum_excl_140062 | zero_total_bill_cnt
+           SALES_PAYMENTS           stp_pt_id=3|fcs=1   4931.0                 1560960.07                    11400.0                                          cnt | total | max_val
+           SALES_PAYMENTS           stp_pt_id=2|fcs=1   7085.0                 2817162.78                    14733.9                                          cnt | total | max_val
+           SALES_PAYMENTS           stp_pt_id=1|fcs=1 143695.0                28350547.39                  8012065.0                                          cnt | total | max_val
+           SALES_PAYMENTS           srp_pt_id=3|fcs=1     98.0                  -18353.15                   -2932.65                                   return_cnt | total | min_val
+           SALES_PAYMENTS           srp_pt_id=2|fcs=1    643.0                 -222190.79                    -6257.0                                   return_cnt | total | min_val
+           SALES_PAYMENTS           srp_pt_id=1|fcs=1   5853.0                 -767633.28                   -12000.0                                   return_cnt | total | min_val
+          PURCHASES_SPLIT sto=47|status=0|sell_back=0  11488.0                19263648.08                          0                           bills | total_bill | exp_to_cost_cnt
+          PURCHASES_SPLIT sto=48|status=0|sell_back=0    871.0                 1814340.35                          0                           bills | total_bill | exp_to_cost_cnt
+          PURCHASES_SPLIT sto=47|status=0|sell_back=1      7.0                      444.4                          0                           bills | total_bill | exp_to_cost_cnt
+          PURCHASES_SPLIT sto=47|status=1|sell_back=0      1.0                      115.2                          0                           bills | total_bill | exp_to_cost_cnt
+          PURCHASES_UNITS     ptd_itm_purchase_unit=3      2.0                       None                       None                                         pur_trans_d line count
+          PURCHASES_UNITS     ptd_itm_purchase_unit=1  63401.0                       None                       None                                         pur_trans_d line count
+                VISA_INFO             sales_visa_info   4931.0                          0                 1560960.07                          rows | nonzero_fh_id | sum_visa_value
+        COMMERCIAL_PAPERS     type=1|status=0|start=0    619.0 2024-01-06 15:26:39.183000 2026-12-07 17:26:20.663000                                                               
+        COMMERCIAL_PAPERS     type=1|status=2|start=0     24.0 2024-01-23 15:45:25.677000 2026-11-18 12:37:04.137000                                                               
+        F_NOTICES_SUMMARY        type=1|who=1|cause=1      1.0                      24.33                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        F_NOTICES_SUMMARY        type=1|who=1|cause=2     25.0                   80089.67                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        F_NOTICES_SUMMARY        type=1|who=1|cause=4      2.0                     9738.0                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        F_NOTICES_SUMMARY        type=1|who=1|cause=5     14.0                   317948.0                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        F_NOTICES_SUMMARY        type=1|who=2|cause=4      1.0                     204.05                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        F_NOTICES_SUMMARY        type=1|who=2|cause=5      2.0                     2450.0                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        F_NOTICES_SUMMARY        type=1|who=3|cause=2      6.0                    1227.44                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        F_NOTICES_SUMMARY        type=2|who=1|cause=1      2.0                      81.01                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        F_NOTICES_SUMMARY        type=2|who=1|cause=2     22.0                   84280.74                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        F_NOTICES_SUMMARY        type=2|who=1|cause=3      1.0                       25.0                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        F_NOTICES_SUMMARY        type=2|who=2|cause=1      1.0                        0.5                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        F_NOTICES_SUMMARY        type=2|who=2|cause=2      6.0                    1758.13                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        F_NOTICES_SUMMARY        type=2|who=2|cause=4      1.0                       85.0                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        F_NOTICES_SUMMARY        type=2|who=3|cause=2      4.0                  8023699.0                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        F_NOTICES_SUMMARY        type=2|who=3|cause=4      1.0                       18.5                          0 cnt | total_val | null_notes_cnt (v_VenTrans Tr=11 drop risk!)
+        CATALOG_FOOTPRINT               total_catalog  43572.0                        NaN                       None                                                               
+        CATALOG_FOOTPRINT          ever_sold_distinct   6469.0                        NaN                       None                                                               
+        CATALOG_FOOTPRINT     ever_purchased_distinct   6377.0                        NaN                       None                                                               
+        CATALOG_FOOTPRINT        in_stock_47_distinct   3407.0                        NaN                       None                                                               
+        CATALOG_FOOTPRINT        in_stock_48_distinct    140.0                        NaN                       None                                                               
+        CATALOG_FOOTPRINT         multi_barcode_items   1984.0                        NaN                       None                                 items with >1 Item_Objects row
+        CATALOG_FOOTPRINT     usage_causes_uc3_vs_all  48190.0                    48457.0                       None                                           uc3_cnt | total_rows
+             GL_FAH_TYPES                 ShiftChange   2172.0                20605760.71                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES                PurchaseBill  12359.0                21102292.77                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES          PurchaseReturnBill    592.0                 1373685.69                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES            PendingSalesBill     81.0                   58273.97                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES                ChequesStart    643.0                17700931.99                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES                      CashIn   5375.0                  3076647.9                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES               GSalesReturnR      7.0                      888.8                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES                   ChequesIn     24.0                  558037.91                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES                   SalesBill 155722.0                52596118.79                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES             SalesReturnBill   6594.0                 1856589.19                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES          EditSoldItemsStock     11.0                    1695.53                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES                     Notices     89.0                 8521629.37                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES                     CashOut   1716.0                 1799941.03                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES           CustomersStarting     12.0                    14767.0                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES             VendorsStarting      5.0                     5487.6                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES                   Inventory     31.0                   13858.44                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES           GenPurchaseReturn    164.0                  1129508.8                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES                EditStockQty    650.0                   75052.35                          0                               cnt | total_val | manual_doc_cnt
+             GL_FAH_TYPES                  StartStock    348.0                  818184.67                          0                               cnt | total_val | manual_doc_cnt
+             VENDOR_LINKS         vendors_with_parent      7.0                       None                       None                                                               
+             VENDOR_LINKS        vendors_with_cust_id      0.0                       None                       None                                                               
+         STH_140062_CHECK               sth_id=140062 140062.0                  8010871.0                  8012065.0                                                   fh_id=145002
+    DELETED_SALES_HEADERS           sales_trans_h_del     19.0 2023-12-26 14:45:06.790000        2025-06-17 21:49:28                                                               
+    DELETED_SALES_HEADERS          F_Trans_SaveDelete      7.0 2024-08-07 20:05:26.500000 2025-02-24 18:58:29.760000                                                               
+
+
+### TOP ANOMALIES & OUTLIERS
+----------------------------------------------------------------------
+
+                 check_name  record_id              trans_date  metric_1  metric_2   metric_3                  notes
+   TOP_SALES_EXTRA_EXPENSES   140062.0 2026-08-27 21:49:43.443 8010871.0    1194.0 8012065.00           fh_id=145002
+   TOP_SALES_EXTRA_EXPENSES    90297.0 2025-08-27 21:03:10.430     421.0     114.0     535.00            fh_id=94671
+   TOP_SALES_EXTRA_EXPENSES    65022.0 2025-03-04 22:20:37.997     275.0       0.0      13.75            fh_id=68685
+   TOP_SALES_EXTRA_EXPENSES   134650.0 2026-07-17 13:02:17.480     250.0     453.0     700.00             fh_id=NULL
+   TOP_SALES_EXTRA_EXPENSES    46578.0 2024-11-04 22:11:46.593     235.0     155.0     390.00            fh_id=49374
+   TOP_SALES_EXTRA_EXPENSES     9421.0 2024-03-01 18:00:19.263     195.0     43.25     238.25             fh_id=9962
+   TOP_SALES_EXTRA_EXPENSES    96973.0 2025-10-13 13:45:46.900     172.0     159.0     331.00           fh_id=101590
+   TOP_SALES_EXTRA_EXPENSES   121805.0 2026-04-03 13:13:06.620     143.0    1908.0    1898.05             fh_id=NULL
+   TOP_SALES_EXTRA_EXPENSES   106951.0 2025-12-16 19:50:37.407     140.0       0.0     140.00           fh_id=111693
+   TOP_SALES_EXTRA_EXPENSES   150136.0 2026-11-06 18:30:49.883     110.0       0.0     110.00           fh_id=154972
+   TOP_SALES_EXTRA_EXPENSES   115513.0 2026-02-15 16:18:36.613     105.0      10.0     115.00           fh_id=120359
+   TOP_SALES_EXTRA_EXPENSES      397.0 2023-12-29 12:56:56.960     105.0     125.0     230.00              fh_id=421
+       TOP_CASH_TRANS_VALUE   145002.0 2026-08-27 21:49:43.507 8012065.0 1-1-1-3-1       1.00 فاتورة بيع  رقم 140062
+       TOP_CASH_TRANS_VALUE   148223.0 2026-09-20 17:40:59.083  371909.0 1-2-3-1-0      27.00                       
+       TOP_CASH_TRANS_VALUE   148221.0 2026-09-20 17:39:05.307  371909.0 1-1-1-3-0       1.00                       
+       TOP_CASH_TRANS_VALUE    49757.0 2024-11-06 22:14:32.137  130023.0 2-3-3-2-0      38.00                       
+       TOP_CASH_TRANS_VALUE    95443.0 2025-09-02 17:10:55.740  123303.0 2-3-3-2-0      38.00                       
+       TOP_CASH_TRANS_VALUE    43815.0 2024-10-03 21:39:40.707  120033.0 2-3-3-2-0      38.00     شركة فارما اوفرسيز
+       TOP_CASH_TRANS_VALUE    77065.0 2025-04-30 18:48:02.210  117255.0 2-3-3-2-0      38.00                       
+       TOP_CASH_TRANS_VALUE    65437.0 2025-02-11 18:23:57.273  104171.0 2-3-3-2-0      38.00                       
+       TOP_CASH_TRANS_VALUE    55056.0 2024-12-07 21:35:55.293  100374.0 2-3-3-2-0      38.00                       
+       TOP_CASH_TRANS_VALUE    89502.0 2025-07-23 17:16:53.790   99288.0 2-3-3-2-0      38.00                       
+       TOP_CASH_TRANS_VALUE   117482.0 2026-01-27 17:13:41.220   93589.0 2-3-3-2-0      38.00                       
+       TOP_CASH_TRANS_VALUE   121835.0 2026-02-26 17:09:14.543   92828.0 2-3-3-2-0     720.00                       
+       TOP_CASH_TRANS_VALUE   126398.0 2026-04-01 18:23:19.657   90410.0 2-3-3-2-0      38.00                       
+       TOP_CASH_TRANS_VALUE    59866.0 2025-01-05 17:51:04.137   88810.0 2-3-3-2-0      38.00                       
+       TOP_CASH_TRANS_VALUE    72057.0 2025-03-26 18:15:16.010   86482.0 2-3-3-2-0      38.00                       
+            SALES_ZERO_BILL   155512.0 2026-12-14 20:31:20.500       1.0       0.0       0.00                 sto=48
+            SALES_ZERO_BILL   155377.0 2026-12-13 20:56:50.540       1.0       0.0       0.00                 sto=47
+            SALES_ZERO_BILL   155336.0 2026-12-13 15:12:14.790       1.0       0.0       0.00                 sto=47
+            SALES_ZERO_BILL   155251.0 2026-12-12 18:59:20.763       1.0       0.0       0.00                 sto=47
+            SALES_ZERO_BILL   155183.0 2026-12-12 14:04:18.040       1.0       0.0       0.00                 sto=48
+            SALES_ZERO_BILL   155142.0 2026-12-11 21:41:28.660       1.0       0.0       0.00                 sto=47
+            SALES_ZERO_BILL   154752.0 2026-12-09 13:09:53.347       2.0       0.0       0.00                 sto=47
+            SALES_ZERO_BILL   154715.0 2026-12-08 22:28:37.940       1.0       0.0       0.00                 sto=47
+            SALES_ZERO_BILL   154709.0 2026-12-08 22:08:12.173       1.0       0.0       0.00                 sto=47
+            SALES_ZERO_BILL   154708.0 2026-12-08 22:05:57.917       1.0       0.0       0.00                 sto=47
+            SALES_ZERO_BILL   154656.0 2026-12-08 19:08:02.520       1.0       0.0       0.00                 sto=47
+            SALES_ZERO_BILL   154610.0 2026-12-08 14:59:22.260       2.0       0.0       0.00                 sto=47
+            SALES_ZERO_BILL   154593.0 2026-12-08 14:00:38.410       2.0       0.0       0.00                 sto=47
+            SALES_ZERO_BILL   154537.0 2026-12-07 21:01:40.313       1.0       0.0       1.20                 sto=47
+            SALES_ZERO_BILL   154456.0 2026-12-07 13:45:53.287       1.0       0.0       0.50                 sto=47
+            SALES_ZERO_BILL   154420.0 2026-12-07 10:59:27.097       1.0       0.0       0.00                 sto=47
+            SALES_ZERO_BILL   154419.0 2026-12-07 10:59:23.783       1.0       0.0       0.00                 sto=48
+            SALES_ZERO_BILL   154416.0 2026-12-07 10:43:31.403       3.0       0.0       0.00                 sto=47
+            SALES_ZERO_BILL   154364.0 2026-12-06 15:05:19.597       1.0       0.0       0.00                 sto=47
+            SALES_ZERO_BILL   154277.0 2026-12-05 19:57:52.880       1.0       0.0       0.00                 sto=47
+CATALOG_UNIT_PRICE_WATCHDOG    38768.0 2026-03-19 19:25:22.907     100.0       0.4       1.00                       
+CATALOG_UNIT_PRICE_WATCHDOG    84039.0 2024-07-20 19:18:59.630    1000.0      0.25       0.40                       
+CATALOG_UNIT_PRICE_WATCHDOG    84179.0 2024-08-06 16:08:29.153     100.0     0.391       1.00                       
+
+
+### EXTRACTION ERRORS
+----------------------------------------------------------------------
+
+          section                                                                                                                                                                                                                                                                                                                                                                                                                                                                                error
+05_assemblies.csv (pyodbc.ProgrammingError) ('42S22', "[42S22] [Microsoft][ODBC Driver 18 for SQL Server][SQL Server]Invalid column name 'is_ms_shipped'. (207) (SQLExecDirectW)")\n[SQL: \n            SELECT assembly_id, name, permission_set_desc, clr_name, is_user_defined, create_date, modify_date\n            FROM sys.assemblies WITH (NOLOCK)\n            WHERE is_ms_shipped = 0\n            ORDER BY name\n            ]\n(Background on this error at: https://sqlalche.me/e/20/f405)

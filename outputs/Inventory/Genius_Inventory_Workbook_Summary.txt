@@ -1,0 +1,11 @@
+GENIUS INVENTORY WORKBOOK — SUMMARY
+As-Of Date: 2026-12-21 (Latest Sale: 2026-12-21 13:12:09.717000) | Generated: 2026-12-22 22:29
+Name Decryption Coverage: 4,999 / 4,999 active batches
+========================================================================
+Sheet1_S47_Inventory      : 3,365 SKUs | Total Boxes: 15,199.31 | Expired SKUs: 194
+Sheet2_S47_Prices         : 3,365 SKUs
+Sheet3_S48_Inventory      : 138 SKUs | Total Boxes: 560.27 | Expired SKUs: 34
+Sheet4_S48_Prices         : 138 SKUs
+Sheet5_Common_47_48       : 16 SKUs | Expired SKUs: 4
+Sheet6_S47_Expired_Detail : 203 batches | Boxes: 315.61 | Real Cost: 24,499.83 | Retail: 33,409.33
+Sheet7_S48_Expired_Detail : 34 batches | Boxes: 90.17 | Real Cost: 14,007.30 | Retail: 18,305.25
